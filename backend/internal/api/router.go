@@ -12,6 +12,7 @@ type Service interface {
 	Groups(ctx context.Context, refresh bool) ([]GroupCard, error)
 	Iterations(ctx context.Context, group string) ([]Iteration, error)
 	Reports(ctx context.Context, group string, refresh bool) ([]IterationReport, error)
+	Predictability(ctx context.Context, refresh bool) (Predictability, error)
 }
 
 // NewRouter builds the Gin engine for the HTTP contract (SPEC "Implementation
@@ -22,12 +23,13 @@ type Service interface {
 //	GET /api/groups[?refresh=1]             → 200 []GroupCard          (refresh honoured, §14.2)
 //	GET /api/iterations?group=<fullPath>    → 200 []Iteration          (refresh param IGNORED, §14.2)
 //	GET /api/reports?group=<fullPath>[&refresh=1] → 200 []IterationReport (refresh honoured)
+//	GET /api/predictability[?refresh=1]     → 200 Predictability       (Amendment C; refresh as /api/groups)
 //
 // refresh is on iff the query value is exactly "1".
 // Errors: missing/empty `group` → 400 ErrorBody; any Service error → 502 with
 // ErrorBody{Error: err.Error()} (the message verbatim, never wrapped).
-// Successful empty results encode as [] (never null). Uses gin.Recovery();
-// gin mode is left to the caller. Serving the built SPA (Config.StaticDir) is
+// Successful empty results encode as [] (never null), Predictability.teams
+// included. Uses gin.Recovery(); gin mode is left to the caller. Serving the built SPA (Config.StaticDir) is
 // wired in cmd/heimdall/main.go via the returned engine (e.g. NoRoute), not here.
 func NewRouter(cfg AppConfig, svc Service) *gin.Engine {
 	r := gin.New()
@@ -59,6 +61,17 @@ func NewRouter(cfg AppConfig, svc Service) *gin.Engine {
 		}
 		rs, err := svc.Reports(c.Request.Context(), group, refreshRequested(c))
 		respond(c, rs, err)
+	})
+	g.GET("/predictability", func(c *gin.Context) {
+		p, err := svc.Predictability(c.Request.Context(), refreshRequested(c))
+		if err != nil {
+			c.JSON(http.StatusBadGateway, ErrorBody{Error: err.Error()})
+			return
+		}
+		if p.Teams == nil {
+			p.Teams = []TeamPredictability{}
+		}
+		c.JSON(http.StatusOK, p)
 	})
 	return r
 }

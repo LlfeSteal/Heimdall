@@ -41,6 +41,9 @@ address…`. Set `GITLAB_URL` to that target's base URL.
   §5.1 rule → one `iteration(id:) { report(fullPath:) }` request each (GitLab's query-complexity limit allows
   one report per query), at most 4 in flight. Any failed request (including an iteration GitLab returns as
   `null`) fails the whole read; nothing is cached.
+- `/api/predictability`: nothing beyond the group list; each offered group's score comes from the same
+  cached report read as the group list's data check (a group whose read failed is asked once more, since
+  failures are never cached).
 - Busy answers (429/502/503/504) are retried, 3 attempts in total, waiting for `Retry-After` (capped at
   10 s) or a jittered backoff; other failures are not retried.
 
@@ -51,6 +54,7 @@ address…`. Set `GITLAB_URL` to that target's base URL.
 | Group list (`/api/groups`) | ⌈descendants / 100⌉ + the report read of every depth-1/2 candidate (below) |
 | Report read of one group (`/api/reports`, and the group list's data check) | ⌈iterations / 100⌉ + min(50, iterations), i.e. about **1 + N** |
 | `/api/iterations` | 1 |
+| `/api/predictability` | the group list's (above), served from the same cache |
 
 E.g. 40 teams × 50 iterations ≈ 2,040 requests on a cold or refreshed group list, at most
 `GITLAB_MAX_CONCURRENCY` at a time, which is close to GitLab.com's authenticated rate limit of
@@ -85,5 +89,6 @@ go vet ./... && go test -race ./... && go build ./...
 | `GET /api/groups[?refresh=1]` | `GroupCard[]` |
 | `GET /api/iterations?group=<fullPath>` | `Iteration[]`, newest first, upcoming included (`refresh` ignored) |
 | `GET /api/reports?group=<fullPath>[&refresh=1]` | `IterationReport[]` (≤ 50), newest first; `reportError` = GitLab's reason when it refused a report |
+| `GET /api/predictability[?refresh=1]` | `{ window, teams, summary }`: the §11.2 score of every offered group (cards, then their tiles; `score: null` when none) and their mean (SPEC Amendment C) |
 
 Errors: `400` for a missing `group`, `502` when GitLab fails; body `{"error":"<GitLab's message verbatim>"}`.

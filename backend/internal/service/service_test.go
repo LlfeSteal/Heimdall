@@ -13,6 +13,7 @@ import (
 	"heimdall/internal/api"
 	"heimdall/internal/gitlab"
 	"heimdall/internal/mock"
+	"heimdall/internal/predictability"
 	"heimdall/internal/service"
 )
 
@@ -435,5 +436,137 @@ func TestReports_CallersCannotCorruptCache(t *testing.T) {
 	b, _ := s.Reports(ctx, mock.PathAlpha, false)
 	if b[0].ID != firstID {
 		t.Errorf("cached answer was mutated through a previous result: %q", b[0].ID)
+	}
+}
+
+// Amendment C: every offered group (card, then its tiles, list order), each
+// scored by §11.2 from the same reports /api/reports serves; summary = plain
+// mean over the scored teams.
+func TestPredictability_Fixture(t *testing.T) {
+	s, _, _ := setup(t)
+	got, err := s.Predictability(ctx, false)
+	if err != nil {
+		t.Fatalf("Predictability error: %v", err)
+	}
+	if got.Window != 4 {
+		t.Errorf("window = %d, want 4", got.Window)
+	}
+	var want []api.TeamPredictability
+	for _, card := range a5Cards() {
+		for _, tile := range append([]api.GroupTile{card.GroupTile}, card.Children...) {
+			team := api.TeamPredictability{FullPath: tile.FullPath, Name: tile.Name}
+			if rs, err := s.Reports(ctx, tile.FullPath, false); err == nil {
+				team.Score = predictability.Score(rs)
+			}
+			want = append(want, team)
+		}
+	}
+	if !reflect.DeepEqual(got.Teams, want) {
+		gj, _ := json.MarshalIndent(got.Teams, "", " ")
+		wj, _ := json.MarshalIndent(want, "", " ")
+		t.Fatalf("teams =\n%s\nwant\n%s", gj, wj)
+	}
+
+	var deviations, shares []float64
+	for _, team := range want {
+		if team.Score != nil {
+			deviations = append(deviations, team.Score.AverageDeviation)
+			shares = append(shares, team.Score.CompliantShare)
+		}
+	}
+	if len(deviations) == 0 {
+		t.Fatal("fixture must score at least one team")
+	}
+	mean := func(xs []float64) float64 {
+		sum := 0.0
+		for _, x := range xs {
+			sum += x
+		}
+		return sum / float64(len(xs))
+	}
+	sum := got.Summary
+	if sum.TeamsTotal != len(want) || sum.TeamsScored != len(deviations) {
+		t.Errorf("summary counts = %d/%d, want %d/%d", sum.TeamsScored, sum.TeamsTotal, len(deviations), len(want))
+	}
+	if sum.AverageDeviation == nil || *sum.AverageDeviation != mean(deviations) {
+		t.Errorf("summary averageDeviation = %v, want %v", sum.AverageDeviation, mean(deviations))
+	}
+	if sum.CompliantShare == nil || *sum.CompliantShare != mean(shares) {
+		t.Errorf("summary compliantShare = %v, want %v", sum.CompliantShare, mean(shares))
+	}
+}
+
+// Amendment C: nothing is read beyond the group list (the data check's reads
+// serve the scores), and refresh forces them exactly like Groups(refresh).
+func TestPredictability_ReadsAndRefresh(t *testing.T) {
+	s, f, _ := setup(t)
+	readable := []string{mock.PathAlpha, mock.PathAlphaTeam1, mock.PathBeta, mock.PathBetaX}
+	mustPredictability := func(refresh bool) {
+		t.Helper()
+		if _, err := s.Predictability(ctx, refresh); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustPredictability(false)
+	mustPredictability(false)
+	for _, p := range readable {
+		if got := f.Calls(mock.MethodReports, p); got != 1 {
+			t.Errorf("after 2 plain reads: Reports(%s) = %d, want 1", p, got)
+		}
+	}
+	if got := f.Calls(mock.MethodDescendantGroups, mock.FixtureRoot); got != 1 {
+		t.Errorf("after 2 plain reads: descendants calls = %d, want 1", got)
+	}
+	if got := f.TotalCalls(mock.MethodIterations); got != 0 {
+		t.Errorf("must not read the iteration list (calls = %d)", got)
+	}
+	mustPredictability(true)
+	if got := f.Calls(mock.MethodDescendantGroups, mock.FixtureRoot); got != 2 {
+		t.Errorf("after refresh: descendants calls = %d, want 2", got)
+	}
+	for _, p := range readable {
+		if got := f.Calls(mock.MethodReports, p); got != 2 {
+			t.Errorf("after refresh: Reports(%s) = %d, want 2 (one forced read, no extra)", p, got)
+		}
+	}
+}
+
+// Fail open: a team whose read fails (delta) is listed without a score.
+func TestPredictability_FailedReadIsNoScore(t *testing.T) {
+	s, _, _ := setup(t)
+	got, err := s.Predictability(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, team := range got.Teams {
+		if team.FullPath == mock.PathDelta {
+			if team.Score != nil {
+				t.Errorf("delta (read fails) score = %+v, want nil", team.Score)
+			}
+			return
+		}
+	}
+	t.Errorf("delta must be listed: %+v", got.Teams)
+}
+
+func TestPredictability_GroupsErrorVerbatim(t *testing.T) {
+	f := mock.NewFake()
+	const msg = "401 Unauthorized"
+	f.SetError(mock.MethodDescendantGroups, "org/delivery", errors.New(msg))
+	s := service.New(f, service.Options{RootGroup: "org/delivery"})
+	if _, err := s.Predictability(ctx, false); err == nil || err.Error() != msg {
+		t.Fatalf("err = %v, want verbatim %q", err, msg)
+	}
+}
+
+func TestPredictability_NothingOfferedIsEmptyNotNil(t *testing.T) {
+	s := service.New(mock.NewFake(), service.Options{RootGroup: "org/empty"})
+	got, err := s.Predictability(ctx, false)
+	if err != nil || got.Teams == nil || len(got.Teams) != 0 {
+		t.Fatalf("Predictability(empty estate) = %#v, %v; want empty non-nil teams", got, err)
+	}
+	if got.Summary.TeamsTotal != 0 || got.Summary.TeamsScored != 0 ||
+		got.Summary.AverageDeviation != nil || got.Summary.CompliantShare != nil {
+		t.Errorf("summary = %+v, want zero counts and nil averages", got.Summary)
 	}
 }

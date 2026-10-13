@@ -61,3 +61,43 @@ export interface IterationReport extends Iteration {
 export interface ApiError {
   error: string
 }
+
+/**
+ * GET /api/predictability (SPEC Amendment C) — computed server-side by backend/internal/predictability,
+ * a port of src/domain/predictability.ts (same shape as its PredictabilityScore). Not used by the UI.
+ */
+export interface PredictabilityScore {
+  /** Mean of |committed − delivered| / committed — a FRACTION (e.g. 0.0875). */
+  averageDeviation: number
+  /** Mean of (committed − delivered) — SIGNED points; positive ⇒ under-delivered. */
+  averageDifference: number
+  /** Median of the DELIVERED workloads. */
+  medianVelocity: number
+  /** Share of iterations whose deviation is strictly below 10 % — a PERCENT (0…100). */
+  compliantShare: number
+  analysedCount: number
+}
+
+/** One offered group (card or tile); `score` is null when it has none (§11.2 "No score"). */
+export interface TeamPredictability {
+  fullPath: string
+  name: string
+  score: PredictabilityScore | null
+}
+
+/** Mean over the scored teams, each team weighing the same; averages are null when no team is scored. */
+export interface PredictabilitySummary {
+  teamsScored: number
+  teamsTotal: number
+  /** A FRACTION, like PredictabilityScore.averageDeviation. */
+  averageDeviation: number | null
+  /** A PERCENT (0…100). */
+  compliantShare: number | null
+}
+
+export interface Predictability {
+  /** Closed iterations scored per team (§2.3: 4). */
+  window: number
+  teams: TeamPredictability[]
+  summary: PredictabilitySummary
+}

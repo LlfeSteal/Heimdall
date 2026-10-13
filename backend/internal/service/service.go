@@ -1,6 +1,7 @@
 // Package service composes the GitLab client, the §14.1 freshness cache and
-// the pure packages into the three backend operations behind the HTTP API.
-// It implements api.Service.
+// the pure packages into the backend operations behind the HTTP API: the
+// three screen reads (Groups, Iterations, Reports) and the Amendment C
+// Predictability overview. It implements api.Service.
 //
 // Caching (all through heimdall/internal/cache, one answer per question):
 //
@@ -17,7 +18,9 @@
 //     candidate's data-check Reports read;
 //   - Reports(group, refresh=true) forces only that group's Reports read
 //     (never the iteration list, never the group list);
-//   - Iterations has NO refresh: it is always served through the cache.
+//   - Iterations has NO refresh: it is always served through the cache;
+//   - Predictability(refresh) passes refresh to Groups only: its per-team
+//     reads are the data check's, already forced (or fresh) by then.
 //
 // Every GitLab read (one cache fetch) runs under its own deadline,
 // Options.ReadTimeout; running out is a failed read and is not remembered.
@@ -31,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"heimdall/internal/api"
@@ -38,6 +42,7 @@ import (
 	"heimdall/internal/gitlab"
 	"heimdall/internal/groups"
 	"heimdall/internal/iterations"
+	"heimdall/internal/predictability"
 	"heimdall/internal/reports"
 )
 
@@ -136,6 +141,60 @@ func (s *Service) Reports(ctx context.Context, group string, refresh bool) ([]ap
 		return nil, err
 	}
 	return append([]api.IterationReport{}, rs...), nil
+}
+
+// Predictability returns the §11.2 score of every offered group (Amendment
+// C): each card then its tiles, in Groups order, without duplicate paths.
+// Each team's reports come from the same cached read as the §4.4 data check
+// (≤ groups.MaxInFlight in flight), so nothing is read beyond the group list.
+// A failed team read is NOT an error: that team has no score (fail open,
+// like §4.4). A Groups error is returned verbatim. Teams is never nil.
+func (s *Service) Predictability(ctx context.Context, refresh bool) (api.Predictability, error) {
+	cards, err := s.Groups(ctx, refresh)
+	if err != nil {
+		return api.Predictability{}, err
+	}
+
+	teams := []api.TeamPredictability{}
+	seen := map[string]bool{}
+	add := func(tile api.GroupTile) {
+		if !seen[tile.FullPath] {
+			seen[tile.FullPath] = true
+			teams = append(teams, api.TeamPredictability{FullPath: tile.FullPath, Name: tile.Name})
+		}
+	}
+	for _, card := range cards {
+		add(card.GroupTile)
+		for _, child := range card.Children {
+			add(child)
+		}
+	}
+
+	slots := make(chan struct{}, groups.MaxInFlight)
+	var wg sync.WaitGroup
+	for i := range teams {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func(team *api.TeamPredictability) {
+			defer func() {
+				if recover() != nil {
+					team.Score = nil // fail open, like groups.CheckData
+				}
+				<-slots
+				wg.Done()
+			}()
+			if rs, err := s.cachedReports(ctx, team.FullPath, false); err == nil {
+				team.Score = predictability.Score(rs)
+			}
+		}(&teams[i])
+	}
+	wg.Wait()
+
+	return api.Predictability{
+		Window:  predictability.Window,
+		Teams:   teams,
+		Summary: predictability.Summarize(teams),
+	}, nil
 }
 
 // cachedReports is the single per-group report read shared by the chart and

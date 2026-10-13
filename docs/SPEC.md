@@ -1296,6 +1296,24 @@ Legend entries stay `Completed`, `Total scope`, `Ideal`, `Forecast`. There is no
 deviation gutter on the burnup. Annotations are dots on the Completed value in their type colour (no text, no
 callout); a point click opens the annotation dialogue only where Completed has a value.
 
+## Amendment C — Server-side predictability (decided 2026-10-13)
+
+`GET /api/predictability[?refresh=1]` returns the §11.2 score of every team the group list offers, for a
+consumer that does not run the frontend (Odin's overview panel). The screens are unchanged.
+
+- **Teams**: every offered group of the A.3 list — each card, then its tiles, in list order, each path once.
+- **Per-team score**: §11.2 exactly (window = the 4 most recently closed iterations), computed server-side by
+  `backend/internal/predictability`, a port of the frontend's `src/domain/predictability.ts` — **keep both in
+  sync**. A team without a score, or whose report read failed (fail open, like §4.4), has `score: null`.
+- **Summary**: `teamsScored`, `teamsTotal`, and the plain mean over the scored teams of their average deviation
+  (a fraction) and compliant share (a percent) — each team weighs the same, whatever its iteration count. Both
+  averages are `null` when no team is scored.
+- **Reads**: nothing beyond the group list — the scores use the same cached report reads as the §4.4 data
+  check. `refresh=1` behaves exactly like the group list's Refresh (§14.2).
+- Body: `{ window: 4, teams: [{ fullPath, name, score: { averageDeviation, averageDifference, medianVelocity,
+  compliantShare, analysedCount } | null }], summary: { teamsScored, teamsTotal, averageDeviation | null,
+  compliantShare | null } }`; errors as the other routes (`502 { error }`).
+
 ## Implementation notes (orchestrator decisions, not product behaviour)
 
 - Backend: Go 1.22 + Gin in `backend/` (module `heimdall`). Holds `GITLAB_URL` / `GITLAB_TOKEN`; the browser

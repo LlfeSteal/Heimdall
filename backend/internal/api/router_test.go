@@ -390,3 +390,62 @@ func TestGroups_FailOpenOverHTTP(t *testing.T) {
 		}
 	}
 }
+
+// Amendment C: GET /api/predictability → 200 Predictability; refresh as /api/groups.
+func TestPredictability_ContractAndRefresh(t *testing.T) {
+	h := newHarness(t)
+	body := h.getOK(t, "/api/predictability")
+	raw := decode[map[string]any](t, body)
+	wantKeys(t, "predictability", raw, "window", "teams", "summary")
+	wantKeys(t, "summary", raw["summary"].(map[string]any), "teamsScored", "teamsTotal", "averageDeviation", "compliantShare")
+	p := decode[api.Predictability](t, body)
+	if p.Window != 4 {
+		t.Errorf("window = %d, want 4", p.Window)
+	}
+	if len(p.Teams) == 0 || p.Summary.TeamsTotal != len(p.Teams) {
+		t.Fatalf("teams = %d, summary.teamsTotal = %d: %s", len(p.Teams), p.Summary.TeamsTotal, body)
+	}
+	if p.Teams[0].FullPath != mock.PathAlpha || p.Teams[1].FullPath != mock.PathAlphaTeam1 {
+		t.Errorf("teams not in card-then-tiles order: %s", body)
+	}
+	if !strings.Contains(body, `"fullPath":"org/delivery/delta","name":"Delta Release Train","score":null`) {
+		t.Errorf("delta (read fails) must be listed with score null: %s", body)
+	}
+
+	h.getOK(t, "/api/predictability")
+	if got := h.fake.Calls(mock.MethodDescendantGroups, mock.FixtureRoot); got != 1 {
+		t.Errorf("without refresh=1: descendants calls = %d, want 1", got)
+	}
+	p = decode[api.Predictability](t, h.getOK(t, "/api/predictability?refresh=1"))
+	if len(p.Teams) == 0 {
+		t.Error("refresh=1: teams empty")
+	}
+	if got := h.fake.Calls(mock.MethodDescendantGroups, mock.FixtureRoot); got != 2 {
+		t.Errorf("refresh=1: descendants calls = %d, want 2", got)
+	}
+	if got := h.fake.Calls(mock.MethodReports, mock.PathAlpha); got != 2 {
+		t.Errorf("refresh=1: Reports(alpha) = %d, want 2", got)
+	}
+}
+
+func TestPredictability_ErrorBodyVerbatim(t *testing.T) {
+	f := mock.NewFake()
+	const msg = "401 Unauthorized"
+	f.SetError(mock.MethodDescendantGroups, "org/delivery", errors.New(msg))
+	h := newHarnessWith(t, f, "org/delivery")
+	code, body, _ := h.get(t, "/api/predictability")
+	if code != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502", code)
+	}
+	if body != `{"error":"401 Unauthorized"}` {
+		t.Errorf("body = %s, want {\"error\":\"401 Unauthorized\"}", body)
+	}
+}
+
+func TestPredictability_EmptyTeamsIsArray(t *testing.T) {
+	h := newHarnessWith(t, mock.NewFake(), "org/empty")
+	want := `{"window":4,"teams":[],"summary":{"teamsScored":0,"teamsTotal":0,"averageDeviation":null,"compliantShare":null}}`
+	if body := h.getOK(t, "/api/predictability"); body != want {
+		t.Errorf("empty estate body = %s, want %s", body, want)
+	}
+}
