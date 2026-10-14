@@ -1325,8 +1325,9 @@ work item Status widget) is one of `BLOCKED_STATUSES` (comma-separated, names co
   iteration (`group.workItems(includeDescendants: true, state: opened, types: [ISSUE], iterationId: [id])`), or
   in the group's current iterations (`iterationWildcardId: CURRENT`), every page. Cached like the reports
   (§14.1); `refresh=1` forces it, never the group list.
-- **Burndown view**: under the chart, a *Blocked issues* card for the selected iteration: the count over the
-  sprint's open issues, then each blocked issue as `#iid title` (a link to GitLab, new tab) with its status.
+- **Burndown view**: in the right column, under the annotations, a *Blocked issues (N)* rail for the selected
+  iteration: the count over the sprint's open issues and the statuses counted, then each blocked issue as a card
+  (`#iid`, its status, the title wrapped) linking to GitLab (new tab). Below 1100 px it drops with the annotations.
   Empty: `No blocked issues in this sprint.` Loading: skeleton rows. A failed read shows its message verbatim
   in the card; the chart is unaffected. The card follows the screen's Refresh. The burnup view does not show it.
 - **Group list**: a card or tile whose current sprint holds blocked issues carries a red `N blocked` badge (help

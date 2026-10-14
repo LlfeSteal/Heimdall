@@ -1,36 +1,26 @@
 // Screen 1 — group list (SPEC §3.1, Amendment A.3/A.4).
-import type { UseQueryResult } from "@tanstack/react-query";
-import type {
-  AppConfig,
-  GroupCard,
-  GroupTile,
-  TeamBlocked,
-} from "../api/types";
-import { useBlocked, useGroups } from "../api/queries";
-import { AppearanceSwitch } from "../components/AppearanceSwitch";
-import {
-  AppIcon,
-  BurndownIcon,
-  RefreshIcon,
-  WarningIcon,
-} from "../components/Icons";
-import { S } from "../strings";
+import type { UseQueryResult } from '@tanstack/react-query'
+import type { AppConfig, GroupCard, GroupTile, TeamBlocked } from '../api/types'
+import { useBlocked, useGroups } from '../api/queries'
+import { AppearanceSwitch } from '../components/AppearanceSwitch'
+import { AppIcon, BurndownIcon, RefreshIcon, WarningIcon } from '../components/Icons'
+import { S } from '../strings'
 
 interface Props {
-  config: UseQueryResult<AppConfig>;
-  gen: number;
-  onRefresh: () => void;
-  onSelect: (group: GroupTile) => void;
+  config: UseQueryResult<AppConfig>
+  gen: number
+  onRefresh: () => void
+  onSelect: (group: GroupTile) => void
 }
 
 export function GroupList({ config, gen, onRefresh, onSelect }: Props) {
-  const groups = useGroups(gen);
+  const groups = useGroups(gen)
   // Amendment D: the badges come after the list, from their own read (fail open: no badge).
-  const blocked = useBlocked(gen);
+  const blocked = useBlocked(gen)
   const retry = () => {
-    if (config.isError) void config.refetch();
-    onRefresh();
-  };
+    if (config.isError) void config.refetch()
+    onRefresh()
+  }
 
   return (
     <div className="page">
@@ -49,9 +39,7 @@ export function GroupList({ config, gen, onRefresh, onSelect }: Props) {
             <WarningIcon size={20} className="banner-icon" />
             <div className="banner-body">
               <h2>{S.groupLoadingError}</h2>
-              <p className="error-text">
-                {(config.error ?? groups.error)?.message}
-              </p>
+              <p className="error-text">{(config.error ?? groups.error)?.message}</p>
             </div>
             <button type="button" onClick={retry}>
               {S.retry}
@@ -60,11 +48,7 @@ export function GroupList({ config, gen, onRefresh, onSelect }: Props) {
         ) : config.isPending || groups.isPending ? (
           <div className="card-grid" aria-busy="true">
             {[0, 1, 2].map((i) => (
-              <div
-                key={i}
-                className="skeleton skeleton-card"
-                data-testid="group-placeholder"
-              />
+              <div key={i} className="skeleton skeleton-card" data-testid="group-placeholder" />
             ))}
           </div>
         ) : (
@@ -78,38 +62,30 @@ export function GroupList({ config, gen, onRefresh, onSelect }: Props) {
         )}
       </main>
     </div>
-  );
+  )
 }
 
 interface PopulatedProps {
-  config: AppConfig;
-  cards: GroupCard[];
+  config: AppConfig
+  cards: GroupCard[]
   /** The teams' blocked issues (Amendment D); undefined until read, or when the read failed. */
-  blocked: TeamBlocked[] | undefined;
-  onRefresh: () => void;
-  onSelect: (group: GroupTile) => void;
+  blocked: TeamBlocked[] | undefined
+  onRefresh: () => void
+  onSelect: (group: GroupTile) => void
 }
 
-function Populated({
-  config,
-  cards,
-  blocked,
-  onRefresh,
-  onSelect,
-}: PopulatedProps) {
-  const { groupTerm: term, rootGroup: root } = config;
-  const blockedOf = new Map(
-    (blocked ?? []).map((team) => [team.fullPath, team]),
-  );
+function Populated({ config, cards, blocked, onRefresh, onSelect }: PopulatedProps) {
+  const { groupTerm: term, rootGroup: root } = config
+  const blockedOf = new Map((blocked ?? []).map((team) => [team.fullPath, team]))
   const refresh = (
     <button type="button" onClick={onRefresh}>
       <RefreshIcon size={15} />
       {S.refresh}
     </button>
-  );
+  )
 
   if (cards.length === 0) {
-    const body = S.noGroupBody(term, root);
+    const body = S.noGroupBody(term, root)
     return (
       <section className="empty-state">
         <BurndownIcon size={40} strokeWidth={1.8} className="empty-icon" />
@@ -121,10 +97,10 @@ function Populated({
         </p>
         {refresh}
       </section>
-    );
+    )
   }
 
-  const guidance = S.groupGuidance(term, root);
+  const guidance = S.groupGuidance(term, root)
   return (
     <>
       <div className="list-heading">
@@ -139,16 +115,8 @@ function Populated({
       </p>
       <div className="card-grid">
         {cards.map((card) => (
-          <article
-            key={card.fullPath}
-            className="group-card"
-            data-testid="group-card"
-          >
-            <button
-              type="button"
-              className="group-card-main"
-              onClick={() => onSelect(card)}
-            >
+          <article key={card.fullPath} className="group-card" data-testid="group-card">
+            <button type="button" className="group-card-main" onClick={() => onSelect(card)}>
               <span className="category">{card.segment}</span>
               <span className="group-name">{card.name}</span>
               <span className="group-path">{card.fullPath}</span>
@@ -176,20 +144,20 @@ function Populated({
         ))}
       </div>
     </>
-  );
+  )
 }
 
 /** Amendment D: a red "N blocked" badge when the team's current sprint holds blocked issues; the help tag
  * lists them. Nothing otherwise. */
 function BlockedBadge({ team }: { team: TeamBlocked | undefined }) {
-  if (!team || team.blocked.length === 0) return null;
+  if (!team || team.blocked.length === 0) return null
   return (
     <span
       className="blocked-badge"
       data-testid="blocked-badge"
-      title={team.blocked.map((i) => `#${i.iid} ${i.title}`).join("\n")}
+      title={team.blocked.map((i) => `#${i.iid} ${i.title}`).join('\n')}
     >
       {S.blockedBadge(team.blocked.length)}
     </span>
-  );
+  )
 }
