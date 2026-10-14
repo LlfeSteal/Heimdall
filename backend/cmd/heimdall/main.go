@@ -33,7 +33,9 @@ func main() {
 		log.Fatal(err)
 	}
 
-	svc := service.New(newClient(cfg), service.Options{RootGroup: cfg.RootGroup, ReadTimeout: cfg.ReadTimeout})
+	svc := service.New(newClient(cfg), service.Options{
+		RootGroup: cfg.RootGroup, ReadTimeout: cfg.ReadTimeout, BlockedStatuses: cfg.BlockedStatuses,
+	})
 	router := api.NewRouter(api.AppConfig{GroupTerm: cfg.GroupTerm, RootGroup: cfg.RootGroup}, svc)
 	router.NoRoute(fallback(cfg.StaticDir))
 
@@ -64,6 +66,9 @@ func logStartup(cfg config.Config) {
 	}
 	log.Printf("heimdall: listening on :%s, root group %q, group term %q, data from %s",
 		cfg.Port, cfg.RootGroup, cfg.GroupTerm, source)
+	if len(cfg.BlockedStatuses) > 0 {
+		log.Printf("heimdall: blocked issues have the status %s", strings.Join(cfg.BlockedStatuses, " or "))
+	}
 	if cfg.StaticDir != "" {
 		log.Printf("heimdall: serving SPA from %s", cfg.StaticDir)
 	}

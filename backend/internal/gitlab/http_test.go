@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -430,5 +431,54 @@ func TestHTTPClient_Reports_ListThenBatchedReports(t *testing.T) {
 	}
 	if gitlab.ReportBatchSize < 1 || gitlab.ReportBatchSize > 5 || gitlab.ReportConcurrency < 1 || gitlab.ReportConcurrency > 4 {
 		t.Errorf("ReportBatchSize=%d ReportConcurrency=%d, want 1..5 and 1..4", gitlab.ReportBatchSize, gitlab.ReportConcurrency)
+	}
+}
+
+const sprintPage1 = `{"data":{"group":{"workItems":{"nodes":[
+ {"id":"gid://gitlab/WorkItem/1","iid":"41","title":"Checkout","webUrl":"https://g/1","widgets":[
+  {"__typename":"WorkItemWidgetStatus","status":{"name":"Blocked"}},
+  {"__typename":"WorkItemWidgetIteration","iteration":{"title":"Sprint 6"}},
+  {"__typename":"WorkItemWidgetLabels"}]}],
+ "pageInfo":{"hasNextPage":true,"endCursor":"C1"}}}}}`
+const sprintPage2 = `{"data":{"group":{"workItems":{"nodes":[
+ {"id":"gid://gitlab/WorkItem/2","iid":"42","title":"Export","webUrl":"https://g/2","widgets":[
+  {"__typename":"WorkItemWidgetStatus","status":null}]}],
+ "pageInfo":{"hasNextPage":false,"endCursor":"C2"}}}}}`
+
+// Amendment D: the open issues of the current sprints (wildcard) or of one sprint (id), all pages.
+func TestHTTPClient_SprintIssues(t *testing.T) {
+	f, c := newServer(t, func(r gqlRequest) (int, string) {
+		if varString(r, "after") == "C1" {
+			return 200, sprintPage2
+		}
+		return 200, sprintPage1
+	})
+	got, err := c.SprintIssues(context.Background(), "org/team", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []gitlab.SprintIssue{
+		{ID: "gid://gitlab/WorkItem/1", IID: "41", Title: "Checkout", WebURL: "https://g/1", Status: "Blocked", Iteration: "Sprint 6"},
+		{ID: "gid://gitlab/WorkItem/2", IID: "42", Title: "Export", WebURL: "https://g/2"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("issues = %+v, want %+v", got, want)
+	}
+	rs := f.reqs()
+	if len(rs) != 2 || varString(rs[0], "wildcard") != "CURRENT" || rs[0].Variables["iterationId"] != nil {
+		t.Fatalf("current sprints: %d requests, variables %v", len(rs), rs[0].Variables)
+	}
+	for _, want := range []string{"workItems(", "state: opened", "types: [ISSUE]", "WorkItemWidgetStatus"} {
+		if !strings.Contains(rs[0].Query, want) {
+			t.Errorf("query lacks %q", want)
+		}
+	}
+
+	if _, err := c.SprintIssues(context.Background(), "org/team", "gid://gitlab/Iteration/7"); err != nil {
+		t.Fatal(err)
+	}
+	last := f.reqs()[2]
+	if ids, _ := last.Variables["iterationId"].([]any); len(ids) != 1 || ids[0] != "gid://gitlab/Iteration/7" || last.Variables["wildcard"] != nil {
+		t.Errorf("one sprint: variables %v", last.Variables)
 	}
 }

@@ -8,6 +8,7 @@
 //	DescendantGroups(root)  key cache.Key("descendants", root)
 //	Iterations(group)       key cache.Key("iterations", group)
 //	Reports(group)          key cache.Key("reports", group)   ← normalised []api.IterationReport
+//	SprintIssues(group, it) key cache.Key("sprint", group, it) ← it "" = the current sprints
 //
 // The §4.4 data check reads reports through the SAME cached Reports read that
 // serves /api/reports, so loading the group list warms the chart data and a
@@ -20,7 +21,9 @@
 //     (never the iteration list, never the group list);
 //   - Iterations has NO refresh: it is always served through the cache;
 //   - Predictability(refresh) passes refresh to Groups only: its per-team
-//     reads are the data check's, already forced (or fresh) by then.
+//     reads are the data check's, already forced (or fresh) by then;
+//   - Blocked(refresh) and SprintBlocked(refresh) force the sprint issue reads
+//     only (statuses move faster than the group list).
 //
 // Every GitLab read (one cache fetch) runs under its own deadline,
 // Options.ReadTimeout; running out is a failed read and is not remembered.
@@ -53,7 +56,13 @@ type Options struct {
 	TTL           time.Duration    // 0 → cache.DefaultTTL (5 min)
 	CacheCapacity int              // per cache; 0 → cache.DefaultCapacity
 	ReadTimeout   time.Duration    // deadline of one GitLab read; 0 → DefaultReadTimeout
+	// BlockedStatuses are the GitLab statuses of a blocked issue (Amendment D), names compared
+	// ignoring case; empty → DefaultBlockedStatuses.
+	BlockedStatuses []string
 }
+
+// DefaultBlockedStatuses is the status of a blocked issue when none is configured.
+var DefaultBlockedStatuses = []string{"Blocked"}
 
 // DefaultReadTimeout bounds one logical GitLab read (e.g. a group's ~50
 // report requests), so a struggling GitLab cannot hold it open indefinitely.
@@ -67,6 +76,8 @@ type Service struct {
 	descendants *cache.Cache[[]gitlab.Group]
 	iterations  *cache.Cache[[]api.Iteration]
 	reports     *cache.Cache[[]api.IterationReport]
+	sprints     *cache.Cache[[]gitlab.SprintIssue]
+	blocked     []string
 }
 
 // New builds a Service.
@@ -78,7 +89,16 @@ func New(client gitlab.Client, opts Options) *Service {
 		descendants: cache.New[[]gitlab.Group](opts.TTL, opts.CacheCapacity, opts.Now),
 		iterations:  cache.New[[]api.Iteration](opts.TTL, opts.CacheCapacity, opts.Now),
 		reports:     cache.New[[]api.IterationReport](opts.TTL, opts.CacheCapacity, opts.Now),
+		sprints:     cache.New[[]gitlab.SprintIssue](opts.TTL, opts.CacheCapacity, opts.Now),
+		blocked:     nonEmpty(opts.BlockedStatuses, DefaultBlockedStatuses),
 	}
+}
+
+func nonEmpty(values, fallback []string) []string {
+	if len(values) == 0 {
+		return append([]string{}, fallback...)
+	}
+	return append([]string{}, values...)
 }
 
 var _ api.Service = (*Service)(nil)
@@ -156,18 +176,8 @@ func (s *Service) Predictability(ctx context.Context, refresh bool) (api.Predict
 	}
 
 	teams := []api.TeamPredictability{}
-	seen := map[string]bool{}
-	add := func(tile api.GroupTile) {
-		if !seen[tile.FullPath] {
-			seen[tile.FullPath] = true
-			teams = append(teams, api.TeamPredictability{FullPath: tile.FullPath, Name: tile.Name})
-		}
-	}
-	for _, card := range cards {
-		add(card.GroupTile)
-		for _, child := range card.Children {
-			add(child)
-		}
+	for _, tile := range offeredTeams(cards) {
+		teams = append(teams, api.TeamPredictability{FullPath: tile.FullPath, Name: tile.Name})
 	}
 
 	slots := make(chan struct{}, groups.MaxInFlight)
@@ -195,6 +205,122 @@ func (s *Service) Predictability(ctx context.Context, refresh bool) (api.Predict
 		Teams:   teams,
 		Summary: predictability.Summarize(teams),
 	}, nil
+}
+
+// offeredTeams lists the offered groups (Amendments C and D): each card then its tiles, in
+// Groups order, each path once.
+func offeredTeams(cards []api.GroupCard) []api.GroupTile {
+	teams := []api.GroupTile{}
+	seen := map[string]bool{}
+	add := func(tile api.GroupTile) {
+		if !seen[tile.FullPath] {
+			seen[tile.FullPath] = true
+			teams = append(teams, tile)
+		}
+	}
+	for _, card := range cards {
+		add(card.GroupTile)
+		for _, child := range card.Children {
+			add(child)
+		}
+	}
+	return teams
+}
+
+// Blocked returns, for every offered group (Amendment D), the open issues of its current
+// sprints (its subgroups' included) whose GitLab status is a blocked one; the summary counts
+// each issue once. The sprint titles come from the cached
+// report read of the §4.4 data check. A failed team read is NOT an error: that team carries
+// the message (fail open). A Groups error is returned verbatim. Teams is never nil.
+func (s *Service) Blocked(ctx context.Context, refresh bool) (api.Blocked, error) {
+	cards, err := s.Groups(ctx, false)
+	if err != nil {
+		return api.Blocked{}, err
+	}
+	tiles := offeredTeams(cards)
+	teams := make([]api.TeamBlocked, len(tiles))
+
+	slots := make(chan struct{}, groups.MaxInFlight)
+	var wg sync.WaitGroup
+	for i, tile := range tiles {
+		teams[i] = api.TeamBlocked{FullPath: tile.FullPath, Name: tile.Name, Sprints: []string{}, Blocked: []api.BlockedIssue{}}
+		slots <- struct{}{}
+		wg.Add(1)
+		go func(team *api.TeamBlocked) {
+			defer func() {
+				if r := recover(); r != nil {
+					msg := fmt.Sprint(r)
+					team.Error = &msg
+				}
+				<-slots
+				wg.Done()
+			}()
+			if rs, err := s.cachedReports(ctx, team.FullPath, false); err == nil {
+				for _, r := range rs {
+					if r.State == "current" {
+						team.Sprints = append(team.Sprints, r.Title)
+					}
+				}
+			}
+			issues, err := s.cachedSprintIssues(ctx, team.FullPath, "", refresh)
+			if err != nil {
+				msg := err.Error()
+				team.Error = &msg
+				return
+			}
+			team.OpenCount, team.Blocked = len(issues), s.blockedOf(issues)
+		}(&teams[i])
+	}
+	wg.Wait()
+
+	// A card's read includes its tiles' issues (includeDescendants): the total counts each
+	// issue once.
+	out := api.Blocked{Statuses: s.blocked, Teams: teams, Summary: api.BlockedSummary{TeamsTotal: len(teams)}}
+	seen := map[string]bool{}
+	for _, team := range teams {
+		if len(team.Blocked) > 0 {
+			out.Summary.TeamsWithBlocked++
+		}
+		for _, issue := range team.Blocked {
+			if !seen[issue.WebURL] {
+				seen[issue.WebURL] = true
+				out.Summary.Blocked++
+			}
+		}
+	}
+	return out, nil
+}
+
+// SprintBlocked returns the blocked issues of one sprint of a group (Amendment D: the panel
+// under the burndown chart). Errors are returned verbatim.
+func (s *Service) SprintBlocked(ctx context.Context, group, iterationID string, refresh bool) (api.SprintBlocked, error) {
+	issues, err := s.cachedSprintIssues(ctx, group, iterationID, refresh)
+	if err != nil {
+		return api.SprintBlocked{}, err
+	}
+	return api.SprintBlocked{Statuses: s.blocked, OpenCount: len(issues), Blocked: s.blockedOf(issues)}, nil
+}
+
+// blockedOf keeps the issues whose status is a blocked one, in GitLab's order.
+func (s *Service) blockedOf(issues []gitlab.SprintIssue) []api.BlockedIssue {
+	out := []api.BlockedIssue{}
+	for _, issue := range issues {
+		for _, status := range s.blocked {
+			if issue.Status != "" && strings.EqualFold(issue.Status, status) {
+				out = append(out, api.BlockedIssue{IID: issue.IID, Title: issue.Title, WebURL: issue.WebURL, Status: issue.Status})
+				break
+			}
+		}
+	}
+	return out
+}
+
+// cachedSprintIssues is the cached read of a sprint's open issues ("" = the current ones).
+func (s *Service) cachedSprintIssues(ctx context.Context, group, iterationID string, refresh bool) ([]gitlab.SprintIssue, error) {
+	return s.sprints.Get(ctx, cache.Key("sprint", group, iterationID), refresh,
+		within(s.readTimeout, func(ctx context.Context) ([]gitlab.SprintIssue, error) {
+			return s.client.SprintIssues(ctx, group, iterationID)
+		}))
 }
 
 // cachedReports is the single per-group report read shared by the chart and

@@ -21,6 +21,10 @@ type Config struct {
 
 	MaxConcurrency int           // GITLAB_MAX_CONCURRENCY: GitLab requests in flight; 0 → gitlab default (12)
 	ReadTimeout    time.Duration // GITLAB_READ_TIMEOUT: deadline of one GitLab read; 0 → service default (90s)
+
+	// BlockedStatuses (BLOCKED_STATUSES, comma-separated): the GitLab statuses of a blocked
+	// issue (Amendment D); nil when unset → the service default ("Blocked").
+	BlockedStatuses []string
 }
 
 func Load() (Config, error) {
@@ -32,6 +36,8 @@ func Load() (Config, error) {
 		Port:        getenv("PORT", "8080"),
 		Mock:        os.Getenv("GITLAB_MOCK") == "1",
 		StaticDir:   os.Getenv("STATIC_DIR"),
+
+		BlockedStatuses: list(os.Getenv("BLOCKED_STATUSES")),
 	}
 	var err error
 	if c.MaxConcurrency, err = positiveInt("GITLAB_MAX_CONCURRENCY"); err != nil {
@@ -47,6 +53,21 @@ func Load() (Config, error) {
 		return c, errors.New("GITLAB_URL is required (or set GITLAB_MOCK=1)")
 	}
 	return c, nil
+}
+
+// list splits a comma-separated value: spaces trimmed, empty entries and duplicates (case
+// ignored) dropped; nil when nothing is left.
+func list(v string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, item := range strings.Split(v, ",") {
+		item = strings.TrimSpace(item)
+		if key := strings.ToLower(item); item != "" && !seen[key] {
+			seen[key] = true
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func getenv(k, def string) string {

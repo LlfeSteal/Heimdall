@@ -8,6 +8,9 @@ metadata:
 data:
   ROOT_GROUP: {{ .Values.config.rootGroup | quote }}
   GROUP_TERM: {{ .Values.config.groupTerm | quote }}
+  {{- with .Values.config.blockedStatuses }}
+  BLOCKED_STATUSES: {{ . | quote }}
+  {{- end }}
   GITLAB_MOCK: {{ ternary "1" "0" (.Values.config.mock | default false) | quote }}
   GIN_MODE: {{ .Values.config.ginMode | quote }}
   PORT: {{ .Values.backend.containerPort | quote }}

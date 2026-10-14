@@ -123,6 +123,25 @@ const (
   }
 }`
 
+	// sprintIssuesQuery reads the open issues of one sprint ($iterationId) or of
+	// the current ones ($wildcard: CURRENT), with their status (Amendment D).
+	sprintIssuesQuery = `query($fullPath: ID!, $after: String, $iterationId: [ID!], $wildcard: IterationWildcardId) {
+  group(fullPath: $fullPath) {
+    workItems(first: 100, after: $after, includeDescendants: true, state: opened, types: [ISSUE],
+              iterationId: $iterationId, iterationWildcardId: $wildcard) {
+      nodes {
+        id iid title webUrl
+        widgets {
+          __typename
+          ... on WorkItemWidgetStatus { status { name } }
+          ... on WorkItemWidgetIteration { iteration { title } }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+
 	reportSelection = `report(fullPath: $fullPath) {
       burnupTimeSeries { date scopeCount scopeWeight completedCount completedWeight }
       stats {
@@ -164,6 +183,59 @@ type iterationsGroup struct {
 		Nodes    []Iteration `json:"nodes"`
 		PageInfo pageInfo    `json:"pageInfo"`
 	} `json:"iterations"`
+}
+
+type sprintIssuesGroup struct {
+	WorkItems struct {
+		Nodes []struct {
+			ID      string `json:"id"`
+			IID     string `json:"iid"`
+			Title   string `json:"title"`
+			WebURL  string `json:"webUrl"`
+			Widgets []struct {
+				Typename  string                  `json:"__typename"`
+				Status    *struct{ Name string }  `json:"status"`
+				Iteration *struct{ Title string } `json:"iteration"`
+			} `json:"widgets"`
+		} `json:"nodes"`
+		PageInfo pageInfo `json:"pageInfo"`
+	} `json:"workItems"`
+}
+
+// SprintIssues — see Client.
+func (c *HTTPClient) SprintIssues(ctx context.Context, groupFullPath, iterationID string) ([]SprintIssue, error) {
+	out := []SprintIssue{}
+	var after *string
+	for {
+		vars := map[string]any{"fullPath": groupFullPath, "after": after}
+		if iterationID == "" {
+			vars["wildcard"] = "CURRENT"
+		} else {
+			vars["iterationId"] = []string{iterationID}
+		}
+		g, err := queryGroup[sprintIssuesGroup](ctx, c, sprintIssuesQuery, vars)
+		if err != nil {
+			return nil, err
+		}
+		if g == nil {
+			return out, nil
+		}
+		for _, n := range g.WorkItems.Nodes {
+			issue := SprintIssue{ID: n.ID, IID: n.IID, Title: n.Title, WebURL: n.WebURL}
+			for _, w := range n.Widgets {
+				switch {
+				case w.Typename == "WorkItemWidgetStatus" && w.Status != nil:
+					issue.Status = w.Status.Name
+				case w.Typename == "WorkItemWidgetIteration" && w.Iteration != nil:
+					issue.Iteration = w.Iteration.Title
+				}
+			}
+			out = append(out, issue)
+		}
+		if after = g.WorkItems.PageInfo.next(); after == nil {
+			return out, nil
+		}
+	}
 }
 
 // DescendantGroups — see Client.

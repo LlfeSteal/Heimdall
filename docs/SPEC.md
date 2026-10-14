@@ -1,6 +1,7 @@
 # Group Iteration Review — Product & Algorithm Specification
 
-> **READ FIRST — Amendments A (2026-10-01) and B (2026-10-03) override parts of this document.** See the
+> **READ FIRST — Amendments A (2026-10-01) and B (2026-10-03) override parts of this document; C and D
+> (2026-10-13, 2026-10-14) add server-side reads.** See the
 > sections "Amendment A — Group selection by ROOT_GROUP" and "Amendment B — Burnup view" at the end.
 > Wherever the body below and an amendment disagree, **the amendment wins**. Implementation decisions (stack, API contract) are in
 > "Implementation notes" after Amendment A.
@@ -1313,6 +1314,31 @@ consumer that does not run the frontend (Odin's overview panel). The screens are
 - Body: `{ window: 4, teams: [{ fullPath, name, score: { averageDeviation, averageDifference, medianVelocity,
   compliantShare, analysedCount } | null }], summary: { teamsScored, teamsTotal, averageDeviation | null,
   compliantShare | null } }`; errors as the other routes (`502 { error }`).
+
+## Amendment D — Blocked issues (decided 2026-10-14)
+
+Teams follow the issues stuck in their open sprint. An issue is **blocked** when its GitLab **status** (the
+work item Status widget) is one of `BLOCKED_STATUSES` (comma-separated, names compared ignoring case; default
+`Blocked`). Only open issues count. Read-only, like everything else (§1.4).
+
+- **Read**: one GitLab read per (group, sprint): the open issues of the group *and its subgroups* in that
+  iteration (`group.workItems(includeDescendants: true, state: opened, types: [ISSUE], iterationId: [id])`), or
+  in the group's current iterations (`iterationWildcardId: CURRENT`), every page. Cached like the reports
+  (§14.1); `refresh=1` forces it, never the group list.
+- **Burndown view**: under the chart, a *Blocked issues* card for the selected iteration: the count over the
+  sprint's open issues, then each blocked issue as `#iid title` (a link to GitLab, new tab) with its status.
+  Empty: `No blocked issues in this sprint.` Loading: skeleton rows. A failed read shows its message verbatim
+  in the card; the chart is unaffected. The card follows the screen's Refresh. The burnup view does not show it.
+- **Group list**: a card or tile whose current sprint holds blocked issues carries a red `N blocked` badge (help
+  tag: the issue titles). Read after the list, fail open: no badge on a failed read.
+- **Routes**:
+  - `GET /api/blocked[?refresh=1]` → `{ statuses, teams: [{ fullPath, name, sprints: [title], openCount,
+    blocked: [{ iid, title, webUrl, status }], error: string | null }], summary: { blocked, teamsWithBlocked,
+    teamsTotal } }` — teams as Amendment C (each card, then its tiles). A team's failed read sets its `error`
+    (fail open). A card's read includes its tiles' issues, so `summary.blocked` counts each issue once.
+  - `GET /api/iterations/blocked?group=<fullPath>&iteration=<id>[&refresh=1]` → `{ statuses, openCount,
+    blocked }`; a missing parameter → 400; GitLab errors → 502 `{ error }` verbatim.
+- Ledger #20 holds: still no deep links. Odin's overview links to the group list, where the badges lead on.
 
 ## Implementation notes (orchestrator decisions, not product behaviour)
 

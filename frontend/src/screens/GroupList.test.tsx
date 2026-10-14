@@ -112,13 +112,15 @@ describe('§3.1 group list — states', () => {
     expect(api.count('/api/reports', { group: ALPHA })).toBe(0)
   })
 
-  it('SG08 group-list `Refresh` re-reads the groups with refresh=1 — once, and nothing else', async () => {
+  it('SG08 group-list `Refresh` re-reads the groups (and the badges, Amendment D) with refresh=1 — once, and nothing else', async () => {
     const { api, user } = renderApp()
     await screen.findByRole('heading', { name: S.availableGroups(TERM, 3) })
     const before = api.calls.length
     await user.click(screen.getByRole('button', { name: S.refresh }))
     await vi.waitFor(() => expect(api.count('/api/groups', { refresh: true })).toBe(1))
-    expect(api.calls.slice(before).map((c) => c.path)).toEqual(['/api/groups'])
+    // Amendment D: the badges' read follows the list's Refresh too.
+    await vi.waitFor(() => expect(api.count('/api/blocked', { refresh: true })).toBe(1))
+    expect(api.calls.slice(before).map((c) => c.path).sort()).toEqual(['/api/blocked', '/api/groups'])
     expect(await screen.findByRole('heading', { name: S.availableGroups(TERM, 3) })).toBeInTheDocument()
   })
 

@@ -570,3 +570,83 @@ func TestPredictability_NothingOfferedIsEmptyNotNil(t *testing.T) {
 		t.Errorf("summary = %+v, want zero counts and nil averages", got.Summary)
 	}
 }
+
+// Amendment D: every offered team, the blocked issues of its current sprint; a failing team
+// carries its message (fail open).
+func TestBlocked_Fixture(t *testing.T) {
+	s, f, _ := setup(t)
+	got, err := s.Blocked(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Statuses, []string{"Blocked"}) {
+		t.Errorf("statuses = %v", got.Statuses)
+	}
+	byPath := map[string]api.TeamBlocked{}
+	for _, team := range got.Teams {
+		byPath[team.FullPath] = team
+	}
+	team1 := byPath[mock.PathAlphaTeam1]
+	if team1.OpenCount != 4 || !reflect.DeepEqual(team1.Sprints, []string{"Sprint 7"}) || team1.Error != nil {
+		t.Errorf("team-1 = %+v", team1)
+	}
+	var iids []string
+	for _, issue := range team1.Blocked {
+		iids = append(iids, issue.IID+":"+issue.Status)
+	}
+	if !reflect.DeepEqual(iids, []string{"41:Blocked", "43:blocked"}) {
+		t.Errorf("team-1 blocked = %v (case ignored, GitLab's spelling kept)", iids)
+	}
+	if delta := byPath[mock.PathDelta]; delta.Error == nil || *delta.Error != mock.DeltaError || len(delta.Blocked) != 0 {
+		t.Errorf("delta = %+v, want its read error and nothing blocked", delta)
+	}
+	if alpha := byPath[mock.PathAlpha]; alpha.Error != nil || len(alpha.Blocked) != 1 || alpha.OpenCount != 1 {
+		t.Errorf("alpha = %+v, want team-1's first issue (its subgroups' issues are its own)", alpha)
+	}
+	// Issue 41 is under alpha and team-1: the total counts it once.
+	if got.Summary != (api.BlockedSummary{Blocked: 2, TeamsWithBlocked: 2, TeamsTotal: len(got.Teams)}) {
+		t.Errorf("summary = %+v", got.Summary)
+	}
+
+	// Cached; refresh re-reads the sprints only.
+	calls := f.Calls(mock.MethodSprintIssues, mock.PathAlphaTeam1)
+	descendants := f.Calls(mock.MethodDescendantGroups, mock.FixtureRoot)
+	if _, err := s.Blocked(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Calls(mock.MethodSprintIssues, mock.PathAlphaTeam1); got != calls {
+		t.Errorf("plain read: SprintIssues calls %d → %d, want cached", calls, got)
+	}
+	if _, err := s.Blocked(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Calls(mock.MethodSprintIssues, mock.PathAlphaTeam1); got != calls+1 {
+		t.Errorf("refresh: SprintIssues calls %d → %d, want one more", calls, got)
+	}
+	if got := f.Calls(mock.MethodDescendantGroups, mock.FixtureRoot); got != descendants {
+		t.Errorf("refresh re-read the group list (%d → %d)", descendants, got)
+	}
+}
+
+func TestSprintBlocked(t *testing.T) {
+	s, _, _ := setup(t)
+	got, err := s.SprintBlocked(ctx, mock.PathAlphaTeam1, "gid://gitlab/Iteration/10207", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OpenCount != 4 || len(got.Blocked) != 2 || got.Blocked[0].Title != "Checkout fails on expired cards" {
+		t.Errorf("sprint 7 = %+v", got)
+	}
+	if got, _ := s.SprintBlocked(ctx, mock.PathAlphaTeam1, "gid://gitlab/Iteration/10206", false); got.OpenCount != 0 || got.Blocked == nil {
+		t.Errorf("a sprint without issues = %+v (blocked must be [], not null)", got)
+	}
+	if _, err := s.SprintBlocked(ctx, mock.PathDelta, "x", false); err == nil || err.Error() != mock.DeltaError {
+		t.Errorf("delta error = %v, want verbatim", err)
+	}
+
+	custom := service.New(mock.Fixture(today), service.Options{RootGroup: mock.FixtureRoot, BlockedStatuses: []string{"To do", "In progress"}})
+	if got, _ := custom.SprintBlocked(ctx, mock.PathAlphaTeam1, "gid://gitlab/Iteration/10207", false); len(got.Blocked) != 2 ||
+		!reflect.DeepEqual(got.Statuses, []string{"To do", "In progress"}) {
+		t.Errorf("custom statuses = %+v", got)
+	}
+}

@@ -97,3 +97,43 @@ type Predictability struct {
 	Teams   []TeamPredictability  `json:"teams"`
 	Summary PredictabilitySummary `json:"summary"`
 }
+
+// BlockedIssue is an open issue of a sprint whose GitLab status is a blocked one (Amendment D).
+type BlockedIssue struct {
+	IID    string `json:"iid"`
+	Title  string `json:"title"`
+	WebURL string `json:"webUrl"`
+	Status string `json:"status"` // as GitLab writes it
+}
+
+// SprintBlocked is the body of GET /api/iterations/blocked: the blocked issues of one sprint.
+type SprintBlocked struct {
+	Statuses  []string       `json:"statuses"`  // the statuses counted as blocked
+	OpenCount int            `json:"openCount"` // open issues in the sprint
+	Blocked   []BlockedIssue `json:"blocked"`
+}
+
+// TeamBlocked is one offered group (card or tile) and the blocked issues of its open sprint;
+// Error is GitLab's message when that team's read failed (fail open).
+type TeamBlocked struct {
+	FullPath  string         `json:"fullPath"`
+	Name      string         `json:"name"`
+	Sprints   []string       `json:"sprints"` // titles of its current iterations
+	OpenCount int            `json:"openCount"`
+	Blocked   []BlockedIssue `json:"blocked"`
+	Error     *string        `json:"error"`
+}
+
+// BlockedSummary totals the teams' blocked issues.
+type BlockedSummary struct {
+	Blocked          int `json:"blocked"`
+	TeamsWithBlocked int `json:"teamsWithBlocked"`
+	TeamsTotal       int `json:"teamsTotal"`
+}
+
+// Blocked is the body of GET /api/blocked (Amendment D).
+type Blocked struct {
+	Statuses []string       `json:"statuses"`
+	Teams    []TeamBlocked  `json:"teams"`
+	Summary  BlockedSummary `json:"summary"`
+}

@@ -449,3 +449,32 @@ func TestPredictability_EmptyTeamsIsArray(t *testing.T) {
 		t.Errorf("empty estate body = %s, want %s", body, want)
 	}
 }
+
+func TestBlocked_Routes(t *testing.T) {
+	h := newHarness(t)
+	raw := decode[map[string]any](t, h.getOK(t, "/api/blocked"))
+	wantKeys(t, "blocked", raw, "statuses", "teams", "summary")
+	wantKeys(t, "summary", raw["summary"].(map[string]any), "blocked", "teamsWithBlocked", "teamsTotal")
+	b := decode[api.Blocked](t, h.getOK(t, "/api/blocked?refresh=1"))
+	if b.Summary.Blocked != 2 || b.Summary.TeamsTotal != len(b.Teams) {
+		t.Errorf("summary = %+v", b.Summary)
+	}
+
+	sprint := decode[api.SprintBlocked](t, h.getOK(t, "/api/iterations/blocked?group=org/delivery/alpha/team-1&iteration=gid://gitlab/Iteration/10207"))
+	if sprint.OpenCount != 4 || len(sprint.Blocked) != 2 {
+		t.Errorf("sprint = %+v", sprint)
+	}
+	for _, target := range []string{"/api/iterations/blocked?group=org/delivery/alpha/team-1", "/api/iterations/blocked?iteration=x"} {
+		if code, _, _ := h.get(t, target); code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", target, code)
+		}
+	}
+}
+
+func TestBlocked_EmptyTeamsIsArray(t *testing.T) {
+	h := newHarnessWith(t, mock.NewFake(), "org/empty")
+	want := `{"statuses":["Blocked"],"teams":[],"summary":{"blocked":0,"teamsWithBlocked":0,"teamsTotal":0}}`
+	if body := h.getOK(t, "/api/blocked"); body != want {
+		t.Errorf("empty estate body = %s, want %s", body, want)
+	}
+}

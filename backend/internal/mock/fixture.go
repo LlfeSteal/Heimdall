@@ -71,6 +71,23 @@ func FixtureDescendants() []gitlab.Group {
 	}
 }
 
+// Team1SprintIssues are the open issues of alpha/team-1's current sprint.
+func Team1SprintIssues() []gitlab.SprintIssue {
+	issue := func(iid int, title, status string) gitlab.SprintIssue {
+		return gitlab.SprintIssue{
+			ID: fmt.Sprintf("gid://gitlab/WorkItem/%d", 9000+iid), IID: fmt.Sprint(iid), Title: title,
+			WebURL: fmt.Sprintf("https://gitlab.example.com/org/delivery/alpha/team-1/app/-/issues/%d", iid),
+			Status: status, Iteration: "Sprint 7",
+		}
+	}
+	return []gitlab.SprintIssue{
+		issue(41, "Checkout fails on expired cards", "Blocked"),
+		issue(42, "Export invoices as PDF", "In progress"),
+		issue(43, "Waiting for the payment provider's sandbox", "blocked"),
+		issue(44, "Refund flow", "To do"),
+	}
+}
+
 // Fixture returns a Fake loaded with the A.5 estate. Dates are relative to
 // today (UTC calendar day), so the "current" iteration is always live:
 //
@@ -115,6 +132,11 @@ func Fixture(today time.Time) *Fake {
 	} {
 		f.SetIterations(gd.path, genIterations(today, gd.path, gd.seed, gd.scope0, gd.mode))
 	}
+	// Amendment D: team-1's current sprint (iid 7) has 4 open issues, 2 of them
+	// with the status "Blocked"; alpha sees the first of them too, the others none.
+	f.SetSprintIssues(PathAlphaTeam1, "gid://gitlab/Iteration/10207", Team1SprintIssues())
+	// alpha's read includes its subgroups' issues (includeDescendants): team-1's first one.
+	f.SetSprintIssues(PathAlpha, "gid://gitlab/Iteration/10107", Team1SprintIssues()[:1])
 	f.SetIterations(PathGamma, nil)
 	f.SetError("", PathDelta, errors.New(DeltaError))
 	return f

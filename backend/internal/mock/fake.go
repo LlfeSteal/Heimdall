@@ -22,6 +22,7 @@ const (
 	MethodDescendantGroups = "DescendantGroups"
 	MethodIterations       = "Iterations"
 	MethodReports          = "Reports"
+	MethodSprintIssues     = "SprintIssues"
 )
 
 // Fake is an in-memory GitLab. Behaviour mirrors the real GraphQL API:
@@ -39,7 +40,8 @@ type Fake struct {
 	mu          sync.Mutex
 	descendants map[string][]gitlab.Group
 	iterations  map[string][]gitlab.IterationReport
-	errs        map[string]error // key method+"\x00"+path; method "" = any
+	issues      map[string][]gitlab.SprintIssue // key: path + "\x00" + iteration ID
+	errs        map[string]error                // key method+"\x00"+path; method "" = any
 	delay       time.Duration
 	gate        chan struct{}
 	calls       map[string]int
@@ -52,6 +54,7 @@ func NewFake() *Fake {
 	return &Fake{
 		descendants: map[string][]gitlab.Group{},
 		iterations:  map[string][]gitlab.IterationReport{},
+		issues:      map[string][]gitlab.SprintIssue{},
 		errs:        map[string]error{},
 		calls:       map[string]int{},
 		inFlight:    map[string]int{},
@@ -73,6 +76,13 @@ func (f *Fake) SetIterations(group string, its []gitlab.IterationReport) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.iterations[pathKey(group)] = append([]gitlab.IterationReport(nil), its...)
+}
+
+// SetSprintIssues sets the open issues of the group's sprint iterationID.
+func (f *Fake) SetSprintIssues(group, iterationID string, issues []gitlab.SprintIssue) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.issues[pathKey(group)+"\x00"+iterationID] = append([]gitlab.SprintIssue{}, issues...)
 }
 
 // SetError makes method (or every method when method == "") fail for path
@@ -220,6 +230,28 @@ func (f *Fake) Reports(ctx context.Context, group string) ([]gitlab.IterationRep
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return newestInStoredOrder(f.iterations[pathKey(group)], gitlab.MaxReportIterations), nil
+}
+
+// SprintIssues implements gitlab.Client: the issues stored for iterationID,
+// or for every stored iteration of the group whose state is "current".
+func (f *Fake) SprintIssues(ctx context.Context, group, iterationID string) ([]gitlab.SprintIssue, error) {
+	leave, err := f.enter(ctx, MethodSprintIssues, group)
+	defer leave()
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []gitlab.SprintIssue{}
+	if iterationID != "" {
+		return append(out, f.issues[pathKey(group)+"\x00"+iterationID]...), nil
+	}
+	for _, it := range f.iterations[pathKey(group)] {
+		if it.State == "current" {
+			out = append(out, f.issues[pathKey(group)+"\x00"+it.ID]...)
+		}
+	}
+	return out, nil
 }
 
 // newestInStoredOrder keeps the n newest of src (§5.1 rule) without

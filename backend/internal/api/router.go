@@ -13,6 +13,8 @@ type Service interface {
 	Iterations(ctx context.Context, group string) ([]Iteration, error)
 	Reports(ctx context.Context, group string, refresh bool) ([]IterationReport, error)
 	Predictability(ctx context.Context, refresh bool) (Predictability, error)
+	Blocked(ctx context.Context, refresh bool) (Blocked, error)
+	SprintBlocked(ctx context.Context, group, iterationID string, refresh bool) (SprintBlocked, error)
 }
 
 // NewRouter builds the Gin engine for the HTTP contract (SPEC "Implementation
@@ -24,9 +26,11 @@ type Service interface {
 //	GET /api/iterations?group=<fullPath>    → 200 []Iteration          (refresh param IGNORED, §14.2)
 //	GET /api/reports?group=<fullPath>[&refresh=1] → 200 []IterationReport (refresh honoured)
 //	GET /api/predictability[?refresh=1]     → 200 Predictability       (Amendment C; refresh as /api/groups)
+//	GET /api/blocked[?refresh=1]            → 200 Blocked              (Amendment D; refresh re-reads the sprints)
+//	GET /api/iterations/blocked?group=<fullPath>&iteration=<id>[&refresh=1] → 200 SprintBlocked (Amendment D)
 //
 // refresh is on iff the query value is exactly "1".
-// Errors: missing/empty `group` → 400 ErrorBody; any Service error → 502 with
+// Errors: missing/empty `group` (or `iteration`) → 400 ErrorBody; any Service error → 502 with
 // ErrorBody{Error: err.Error()} (the message verbatim, never wrapped).
 // Successful empty results encode as [] (never null), Predictability.teams
 // included. Uses gin.Recovery(); gin mode is left to the caller. Serving the built SPA (Config.StaticDir) is
@@ -72,6 +76,31 @@ func NewRouter(cfg AppConfig, svc Service) *gin.Engine {
 			p.Teams = []TeamPredictability{}
 		}
 		c.JSON(http.StatusOK, p)
+	})
+	g.GET("/blocked", func(c *gin.Context) {
+		b, err := svc.Blocked(c.Request.Context(), refreshRequested(c))
+		if err != nil {
+			c.JSON(http.StatusBadGateway, ErrorBody{Error: err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, b)
+	})
+	g.GET("/iterations/blocked", func(c *gin.Context) {
+		group, ok := requireGroup(c)
+		if !ok {
+			return
+		}
+		iteration := c.Query("iteration")
+		if iteration == "" {
+			c.JSON(http.StatusBadRequest, ErrorBody{Error: "missing required query parameter: iteration"})
+			return
+		}
+		b, err := svc.SprintBlocked(c.Request.Context(), group, iteration, refreshRequested(c))
+		if err != nil {
+			c.JSON(http.StatusBadGateway, ErrorBody{Error: err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, b)
 	})
 	return r
 }

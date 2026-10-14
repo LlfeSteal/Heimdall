@@ -16,6 +16,8 @@ config:
   rootGroup: ""
   # GROUP_TERM: noun used for groups in the UI (singular; the UI appends "s").
   groupTerm: Team
+  # BLOCKED_STATUSES: GitLab statuses of a blocked issue, comma-separated (Amendment D). Empty → Blocked.
+  blockedStatuses: ""
   # GITLAB_MOCK=1: serve built-in fixture data instead of calling GitLab (no url/token needed).
   mock: false
   # GITLAB_MAX_CONCURRENCY: GitLab requests in flight. Empty → backend default (12).

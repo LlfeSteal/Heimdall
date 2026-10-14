@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"testing"
 	"time"
 )
@@ -31,5 +32,18 @@ func TestLoad_GitLabLimits(t *testing.T) {
 			t.Errorf("%s=%q must be rejected", k, bad)
 		}
 		t.Setenv(k, "")
+	}
+}
+
+func TestLoad_BlockedStatuses(t *testing.T) {
+	t.Setenv("ROOT_GROUP", "org/delivery")
+	t.Setenv("GITLAB_MOCK", "1")
+	t.Setenv("BLOCKED_STATUSES", "")
+	if cfg, _ := Load(); cfg.BlockedStatuses != nil {
+		t.Errorf("unset → nil (service default), got %v", cfg.BlockedStatuses)
+	}
+	t.Setenv("BLOCKED_STATUSES", " Blocked , Bloqué,,blocked ")
+	if cfg, _ := Load(); !reflect.DeepEqual(cfg.BlockedStatuses, []string{"Blocked", "Bloqué"}) {
+		t.Errorf("BLOCKED_STATUSES → %v", cfg.BlockedStatuses)
 	}
 }

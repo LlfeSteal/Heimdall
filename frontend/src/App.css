@@ -507,3 +507,32 @@ button.plain:hover:not(:disabled), button.link-button:hover:not(:disabled) { bac
 .annotation-dialog textarea::placeholder { color: var(--text-tertiary); }
 .annotation-dialog textarea:focus { outline: 3px solid color-mix(in srgb, var(--blue) 45%, transparent); outline-offset: 0; border-radius: 8px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---------- Blocked issues (Amendment D) ---------- */
+.centre { display: flex; flex-direction: column; gap: 12px; }
+.blocked-card { gap: 8px; }
+.blocked-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.blocked-head h3 { font-size: 15px; font-weight: 600; }
+.blocked-count { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.blocked-count[data-tone='poor'] { color: var(--poor-text); }
+.blocked-statuses { margin-left: auto; font-size: 12px; }
+.blocked-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.blocked-item {
+  display: flex; align-items: center; gap: 12px; min-height: 32px; padding: 0 8px;
+  border-radius: 6px; box-shadow: inset 3px 0 0 var(--late);
+}
+.blocked-item:nth-child(even) { background: var(--row-alt); }
+.blocked-item a { flex: 1; min-width: 0; display: flex; gap: 8px; padding-left: 5px; color: var(--text); text-decoration: none; }
+.blocked-item a:hover .blocked-title { text-decoration: underline; }
+.blocked-iid { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.blocked-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.blocked-status { flex: none; font-size: 12px; color: var(--poor-text); }
+.skeleton-rows { height: 48px; }
+.skeleton-rows::before { top: 8px; left: 0; width: 60%; }
+.skeleton-rows::after { top: 30px; left: 0; width: 40%; }
+/* Group list: red badge on a card or tile whose current sprint holds blocked issues */
+.blocked-badge {
+  align-self: flex-start; padding: 1px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--late) 14%, transparent); color: var(--poor-text);
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+}

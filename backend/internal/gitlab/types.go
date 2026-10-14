@@ -93,6 +93,20 @@ type IterationReport struct {
 	Report *Report `json:"report"`
 }
 
+// SprintIssue is an open issue of a sprint (`group.workItems` filtered on an
+// iteration), with its GitLab status (the Status widget; "" when it has none).
+type SprintIssue struct {
+	ID        string
+	IID       string
+	Title     string
+	WebURL    string
+	Status    string
+	Iteration string // the sprint's title
+}
+
+// SprintIssuesPageSize is the page size of the sprint issues read.
+const SprintIssuesPageSize = 100
+
 // Client has exactly one method per logical GitLab read. Implementations:
 // *HTTPClient (real GitLab) and *mock.Fake (tests, GITLAB_MOCK=1).
 //
@@ -118,4 +132,10 @@ type Client interface {
 	// as several small GraphQL requests (see HTTPClient.Reports); any failed
 	// request fails the whole read. A missing group → empty slice, nil error.
 	Reports(ctx context.Context, groupFullPath string) ([]IterationReport, error)
+
+	// SprintIssues returns the OPEN issues of the group and its descendants in
+	// one sprint (Amendment D): iterationID, or the group's current sprints
+	// when iterationID is "". All pages are read. A missing group → empty
+	// slice, nil error.
+	SprintIssues(ctx context.Context, groupFullPath, iterationID string) ([]SprintIssue, error)
 }

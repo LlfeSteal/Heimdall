@@ -14,6 +14,8 @@ services:
       ROOT_GROUP: ${ROOT_GROUP:-org/delivery}
       GROUP_TERM: ${GROUP_TERM:-Team}
       GITLAB_MOCK: ${GITLAB_MOCK:-0}
+      # GitLab statuses of a blocked issue (Amendment D), comma-separated. Empty: Blocked.
+      BLOCKED_STATUSES: ${BLOCKED_STATUSES:-}
       GIN_MODE: release
     expose:
       - "8080"
