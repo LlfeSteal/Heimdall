@@ -4,6 +4,8 @@
 export interface AppConfig {
   groupTerm: string
   rootGroup: string
+  /** The configured GITLAB_URL (Amendment E: `Open in GitLab`); `""` in mock mode. */
+  gitlabUrl: string
 }
 
 export interface GroupTile {
@@ -135,4 +137,118 @@ export interface Blocked {
   statuses: string[]
   teams: TeamBlocked[]
   summary: { blocked: number; teamsWithBlocked: number; teamsTotal: number }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Amendment E — DORA metrics (E.8). Units are GitLab's: frequency per day, durations in seconds, failure rate
+// a fraction; dates ISO `YYYY-MM-DD`, incident timestamps ISO instants.
+
+export type DoraMonths = 3 | 6 | 12
+export type DoraLevel = 'elite' | 'high' | 'medium' | 'low'
+export type DoraMetricKey = 'deploymentFrequency' | 'leadTimeForChanges' | 'timeToRestoreService' | 'changeFailureRate'
+
+/** A value and its E.4 level (both null when the value is unknown). */
+export interface DoraValue {
+  value: number | null
+  level: DoraLevel | null
+}
+
+export interface DoraMetrics {
+  deploymentFrequency: DoraValue
+  leadTimeForChanges: DoraValue
+  timeToRestoreService: DoraValue
+  changeFailureRate: DoraValue
+}
+
+export interface DoraSummary extends DoraMetrics {
+  deployments: number
+  incidents: number
+}
+
+/** Percent | null per metric (newest complete month vs the one before). */
+export type DoraChange = Record<DoraMetricKey, number | null>
+
+export interface DoraRange {
+  start: string
+  end: string
+}
+
+/** One month or ISO week of the range (E.3); `partial` when cut or holding today. */
+export interface DoraBucket {
+  start: string
+  end: string
+  partial: boolean
+  deployments: number
+  incidents: number
+  deploymentFrequency: number | null
+  leadTimeForChanges: number | null
+  timeToRestoreService: number | null
+  changeFailureRate: number | null
+}
+
+/** GET /api/dora — `available: false` ⇒ null summary values and empty lists. */
+export interface Dora {
+  available: boolean
+  tiers: string[]
+  range: DoraRange
+  summary: DoraSummary
+  change: DoraChange
+  monthly: DoraBucket[]
+  weekly: DoraBucket[]
+}
+
+/** A tile of the zoomed card; `metrics: null` with its `error` when its read failed (fail open, E.6). */
+export interface DoraSubteam {
+  fullPath: string
+  name: string
+  metrics: DoraMetrics | null
+  error: string | null
+}
+
+export interface DoraProject {
+  fullPath: string
+  name: string
+  webUrl: string
+  metrics: DoraMetrics
+}
+
+/** GET /api/dora/breakdown — `period` is what the projects read covers (the range or its last 180 days). */
+export interface DoraBreakdown {
+  period: DoraRange
+  subteams: DoraSubteam[]
+  projects: DoraProject[]
+}
+
+export interface DoraIncident {
+  iid: string
+  title: string
+  webUrl: string
+  /** GitLab's IssuableSeverity: UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL. */
+  severity: string
+  createdAt: string
+  closedAt: string | null
+  openSeconds: number | null
+}
+
+/**
+ * GET /api/dora/incidents — created or closed in the range, plus those opened before it and still open (E.6);
+ * createdAt newest first.
+ */
+export interface DoraIncidents {
+  incidents: DoraIncident[]
+}
+
+/** GET /api/dora/teams (the cross-team overview built elsewhere) — never read by the UI. */
+export interface TeamDora {
+  fullPath: string
+  name: string
+  available: boolean
+  summary: DoraMetrics | null
+  error: string | null
+}
+
+export interface DoraTeams {
+  range: DoraRange
+  tiers: string[]
+  teams: TeamDora[]
 }

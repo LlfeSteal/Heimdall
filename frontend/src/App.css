@@ -541,3 +541,158 @@ button.plain:hover:not(:disabled), button.link-button:hover:not(:disabled) { bac
   background: color-mix(in srgb, var(--late) 14%, transparent); color: var(--poor-text);
   font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+
+/* ---------- Performance: DORA metrics (Amendment E) ---------- */
+/* The view replaces the review grid; its back control and range toolbar head it. */
+.performance-view { display: flex; flex-direction: column; gap: 12px; }
+.dora-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.dora-toolbar > .link-button { margin-left: -8px; }
+.dora-range-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.dora-range { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dora-note { font-size: 13px; }
+
+/* Level 1: four tiles in a row; two by two below 1100 px; one per row below 700 px (E.5). */
+.dora-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1100px) { .dora-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .dora-tiles { grid-template-columns: minmax(0, 1fr); } }
+/* A tile is a card that is one control: the button recipe is reset to the card's. */
+.dora-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+  height: auto;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+.dora-tile:hover:not(:disabled) { background: linear-gradient(var(--row-hover), var(--row-hover)) var(--card); }
+.dora-tile:active:not(:disabled) { transform: none; }
+.dora-tile:focus-visible { border-radius: var(--radius); }
+.dora-tile-name { font-size: 13px; font-weight: 600; }
+.dora-tile-chart { position: relative; display: block; height: 120px; margin-top: 6px; }
+.dora-tile-placeholder { height: 228px; }
+
+/* Value, then the level badge (count-pill recipe tinted by its tone). */
+.dora-figure { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.dora-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dora-tile .dora-value,
+.dora-zoom-summary .dora-value { font-size: 17px; font-weight: 600; line-height: 1.2; }
+.dora-level {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--fill);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dora-level[data-tone='good'] { background: color-mix(in srgb, var(--good) 14%, transparent); }
+.dora-level[data-tone='caution'] { background: color-mix(in srgb, var(--caution) 14%, transparent); }
+.dora-level[data-tone='poor'] { background: color-mix(in srgb, var(--poor) 14%, transparent); }
+/* Change line: better green, worse red, 0 % neutral (E.4). */
+.dora-change { font-size: 12px; font-variant-numeric: tabular-nums; }
+.dora-change[data-tone='neutral'] { color: var(--text-secondary); }
+
+/* Level 2: breadcrumb, the chart card, then the breakdown and the incidents side by side when there is room. */
+.dora-zoom { display: flex; flex-direction: column; gap: 12px; }
+.dora-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 15px; }
+.dora-breadcrumb .link-button { margin-left: -8px; font-size: 15px; font-weight: 400; }
+.dora-breadcrumb-separator { color: var(--text-tertiary); }
+.dora-breadcrumb-current { padding-left: 6px; font-size: 15px; font-weight: 600; }
+.dora-zoom-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.dora-zoom-summary { margin-right: auto; min-height: 24px; }
+.dora-gitlab-link { font-size: 13px; }
+.chart-canvas.dora-zoom-canvas { height: 320px; }
+@media (max-width: 760px) { .chart-canvas.dora-zoom-canvas { height: 260px; } }
+.dora-zoom-chart .skeleton-chart { height: 260px; margin-top: 0; }
+.dora-zoom-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.dora-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.dora-section-heading { font-size: 15px; }
+.dora-empty { font-size: 13px; }
+
+/* Breakdown tables: name, value, badge in aligned columns; hairlines between rows. */
+.dora-table { display: flex; flex-direction: column; gap: 4px; }
+.dora-table-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
+.dora-period { font-size: 12px; font-variant-numeric: tabular-nums; }
+.dora-rows { list-style: none; margin: 0; padding: 0; }
+.dora-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 64px;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 36px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.dora-row + .dora-row { border-top: 0.5px solid var(--separator); }
+.dora-row .dora-figure { display: contents; }
+.dora-row .dora-value { grid-column: 2; justify-self: end; }
+.dora-row .dora-level { grid-column: 3; justify-self: start; }
+.dora-row-name { overflow-wrap: anywhere; }
+.dora-row-error { grid-column: 2 / -1; justify-self: end; font-size: 12px; color: var(--poor-text); text-align: right; }
+
+/* Incidents: cards like the blocked issues; a red edge while still open, neutral once closed. */
+.dora-incident-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.dora-incident a {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 8px;
+  padding: 8px 8px 10px 13px;
+  border-radius: 8px;
+  background: var(--row-alt);
+  box-shadow: inset 3px 0 0 var(--separator), inset 0 0 0 0.5px var(--separator);
+  color: var(--text);
+  text-decoration: none;
+}
+.dora-incident[data-open='true'] a { box-shadow: inset 3px 0 0 var(--late), inset 0 0 0 0.5px var(--separator); }
+.dora-incident a:hover { background: var(--row-hover); }
+.dora-incident a:hover .dora-incident-title { text-decoration: underline; }
+.dora-incident a:focus-visible { outline-offset: -3px; }
+.dora-incident-iid { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dora-severity {
+  justify-self: start;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--fill);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.dora-incident-title { grid-column: 1 / -1; font-size: 13px; overflow-wrap: anywhere; }
+.dora-incident-dates {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.dora-incident[data-open='true'] .dora-incident-dates > :last-child { color: var(--poor-text); }

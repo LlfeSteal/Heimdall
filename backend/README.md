@@ -11,6 +11,8 @@ Go 1.22 + Gin. Holds the GitLab token, reads GitLab over GraphQL only, caches an
 | `GITLAB_URL` | *(required unless `GITLAB_MOCK=1`)* | GitLab's **canonical** base URL, e.g. `https://gitlab.example.com` (see below) |
 | `GITLAB_TOKEN` | | Token sent as `Authorization: Bearer …`; read-only scope is enough. Never exposed or logged |
 | `GROUP_TERM` | `Team` | Noun used for groups in the UI (singular; the UI appends "s") |
+| `BLOCKED_STATUSES` | `Blocked` | GitLab statuses (Status widget) of a blocked issue, comma-separated, case ignored |
+| `DORA_ENVIRONMENT_TIERS` | `PRODUCTION` | Deployment tiers counted by the DORA reads, comma-separated, case ignored, among `PRODUCTION`, `STAGING`, `TESTING`, `DEVELOPMENT`, `OTHER`; an unknown tier fails at start-up |
 | `PORT` | `8080` | Listen port |
 | `GITLAB_MOCK` | | `1` serves built-in fixture data (dates relative to today, UTC) instead of GitLab |
 | `STATIC_DIR` | | Directory of the built SPA; non-`/api` paths are served from it, falling back to `index.html` |
@@ -32,6 +34,10 @@ address…`. Set `GITLAB_URL` to that target's base URL.
   series). Check an instance with
   `{ __type(name: "TimeboxReport") { fields { name } } }` in GraphiQL (`/-/graphql-explorer`).
 - A token with `read_api` scope that can read the groups under `ROOT_GROUP`.
+- DORA metrics (the Performance view, SPEC Amendment E): GitLab **Ultimate** and at least the Reporter role
+  on the groups. Without them GitLab answers `dora: null` and the view says the metrics are not available
+  (not an error). The `group.dora.projects` arguments follow the SPEC and were not checked against
+  a live Ultimate instance.
 
 ## GitLab reads
 
@@ -44,6 +50,14 @@ address…`. Set `GITLAB_URL` to that target's base URL.
 - `/api/predictability`: nothing beyond the group list; each offered group's score comes from the same
   cached report read as the group list's data check (a group whose read failed is asked once more, since
   failures are never cached).
+- `/api/dora` (one cached read per group and range): `group.dora.metrics(interval: DAILY)` in chunks of at
+  most 180 days (GitLab's limit), newest first; any failed chunk fails the read. The breakdown's sub-teams
+  and `/api/dora/teams` reuse the same cached read per team.
+- `/api/dora/breakdown`: every page of `group.dora.projects(includeSubgroups: true)`, each project's
+  `interval: ALL` metrics, over the range or its last 180 days.
+- `/api/dora/incidents`: every page of `group.issues(types: [INCIDENT], includeSubgroups: true)` created
+  since the range start, then every page of those closed since then, then every page of those still open
+  (`state: opened`, whenever opened), merged.
 - Busy answers (429/502/503/504) are retried, 3 attempts in total, waiting for `Retry-After` (capped at
   10 s) or a jittered backoff; other failures are not retried.
 
@@ -55,6 +69,10 @@ address…`. Set `GITLAB_URL` to that target's base URL.
 | Report read of one group (`/api/reports`, and the group list's data check) | ⌈iterations / 100⌉ + min(50, iterations), i.e. about **1 + N** |
 | `/api/iterations` | 1 |
 | `/api/predictability` | the group list's (above), served from the same cache |
+| `/api/dora` | 1 (3 months), 2 (6 months) or 3 (12 months) |
+| `/api/dora/breakdown` | ⌈projects / 100⌉ + one `/api/dora` read per sub-team (shared) + the group list (cached) |
+| `/api/dora/incidents` | ⌈created / 100⌉ + ⌈closed / 100⌉ + ⌈open / 100⌉, at least 3 |
+| `/api/dora/teams` | the group list (cached) + one `/api/dora` read per offered group |
 
 E.g. 40 teams × 50 iterations ≈ 2,040 requests on a cold or refreshed group list, at most
 `GITLAB_MAX_CONCURRENCY` at a time, which is close to GitLab.com's authenticated rate limit of
@@ -85,10 +103,16 @@ go vet ./... && go test -race ./... && go build ./...
 | Route | Response |
 |---|---|
 | `GET /api/health` | `{"status":"ok"}` |
-| `GET /api/config` | `{ groupTerm, rootGroup }` |
+| `GET /api/config` | `{ groupTerm, rootGroup, gitlabUrl }` (`gitlabUrl` = `GITLAB_URL`, `""` in mock mode) |
 | `GET /api/groups[?refresh=1]` | `GroupCard[]` |
 | `GET /api/iterations?group=<fullPath>` | `Iteration[]`, newest first, upcoming included (`refresh` ignored) |
 | `GET /api/reports?group=<fullPath>[&refresh=1]` | `IterationReport[]` (≤ 50), newest first; `reportError` = GitLab's reason when it refused a report |
 | `GET /api/predictability[?refresh=1]` | `{ window, teams, summary }`: the §11.2 score of every offered group (cards, then their tiles; `score: null` when none) and their mean (SPEC Amendment C) |
+| `GET /api/blocked[?refresh=1]` | the blocked issues of every offered group's current sprints (SPEC Amendment D) |
+| `GET /api/iterations/blocked?group=&iteration=[&refresh=1]` | the blocked issues of one sprint (SPEC Amendment D) |
+| `GET /api/dora?group=[&months=][&refresh=1]` | `{ available, tiers, range, summary, change, monthly, weekly }`: the group's DORA metrics over `months` = `3`, `6` (default) or `12` (SPEC Amendment E.8) |
+| `GET /api/dora/breakdown?group=[&months=][&refresh=1]` | `{ period, subteams, projects }` (SPEC Amendment E.6) |
+| `GET /api/dora/incidents?group=[&months=][&refresh=1]` | `{ incidents }`, newest first (SPEC Amendment E.6) |
+| `GET /api/dora/teams[?months=][&refresh=1]` | `{ range, tiers, teams }`: every offered group's DORA summary (SPEC Amendment E.8) |
 
-Errors: `400` for a missing `group`, `502` when GitLab fails; body `{"error":"<GitLab's message verbatim>"}`.
+Errors: `400` for a missing `group` (or `iteration`) or a `months` other than `3`, `6`, `12`, `502` when GitLab fails; body `{"error":"<GitLab's message verbatim>"}`.

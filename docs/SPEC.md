@@ -1,7 +1,7 @@
 # Group Iteration Review — Product & Algorithm Specification
 
 > **READ FIRST — Amendments A (2026-10-01) and B (2026-10-03) override parts of this document; C and D
-> (2026-10-13, 2026-10-14) add server-side reads.** See the
+> (2026-10-13, 2026-10-14) add server-side reads; E (2026-10-22) adds the team's Performance (DORA) view.** See the
 > sections "Amendment A — Group selection by ROOT_GROUP" and "Amendment B — Burnup view" at the end.
 > Wherever the body below and an amendment disagree, **the amendment wins**. Implementation decisions (stack, API contract) are in
 > "Implementation notes" after Amendment A.
@@ -1341,6 +1341,183 @@ work item Status widget) is one of `BLOCKED_STATUSES` (comma-separated, names co
     blocked }`; a missing parameter → 400; GitLab errors → 502 `{ error }` verbatim.
 - Ledger #20 holds: still no deep links. Odin's overview links to the group list, where the badges lead on.
 
+## Amendment E — Performance: DORA metrics of a team (decided 2026-10-22)
+
+A team follows its **DORA metrics over time** — not per sprint. The view covers one offered group of the A.3
+list (a card or a tile; a card's numbers include its sub-groups' projects). A cross-team overview is **not**
+part of Heimdall (it is built elsewhere); `GET /api/dora/teams` feeds it. Read-only, like everything else
+(§1.4). Ledger #20 holds: no deep links.
+
+### E.1 Source
+
+GitLab GraphQL `group.dora.metrics(startDate, endDate, interval: DAILY, environmentTiers)` →
+`[DoraMetric { date deploymentFrequency leadTimeForChanges timeToRestoreService changeFailureRate }]`
+(GitLab **Ultimate**, at least the Reporter role). Units as GitLab sends them: deployment frequency =
+deployments on that day; lead time for changes and time to restore service = seconds (that day's median);
+change failure rate = incidents / max(deployments, 1) on that day (a fraction).
+
+- `environmentTiers` = `DORA_ENVIRONMENT_TIERS` (comma-separated `DeploymentTier` values, case ignored,
+  default `PRODUCTION`; an unknown value fails at start-up).
+- GitLab refuses ranges longer than **180 days** (`Date range must be shorter than 180 days.`) and ranges
+  whose start is not before their end. A range is therefore read as consecutive **chunks of at most 180 days**,
+  newest first, starting from the range end; a chunk of a single day is read as the two-day range ending on it
+  and the extra day is dropped. All chunks are one logical read: any failed chunk fails the read.
+- `group.dora == null` (licence or permission) ⇒ the read succeeds with **`available: false`** and no data.
+  A GraphQL error is an error, its message verbatim (§13).
+- Every read below is cached like the reports (§14.1); `refresh=1` forces only these DORA reads, never
+  the group list.
+
+### E.2 Range
+
+`months ∈ {3, 6, 12}` (default **6**); anything else → 400. With `today` = the UTC calendar day (ledger #9):
+`end = today`, `start` = the 1st of the month `months` months before today's month. The range is thus
+`months` complete calendar months plus the current month to date (6 on 2026-10-22: 2026-04-01 → 2026-10-22).
+
+### E.3 Aggregation (one algorithm for every bucket)
+
+The daily rows are the only source; every figure is derived from them. Deployment frequency, deployments,
+incidents and change failure rate are **exactly** GitLab's MONTHLY / ALL values (they are sums). The two
+medians are the median of the **group's** daily medians: GitLab's own monthly figure is the median over every
+project's daily rows, so on a group whose projects deploy on the same days the two can differ slightly. A day without a row has no deployment, no incident and no lead-time / restore value.
+For one day `d` with a row:
+
+```
+deployments(d) = deploymentFrequency(d) or 0 when null
+incidents(d)   = round(changeFailureRate(d) × max(deployments(d), 1)), 0 when changeFailureRate is null
+```
+
+For a bucket = the set `D` of calendar days it covers **inside the range** (never after today):
+
+```
+deployments          = Σ deployments(d)            incidents = Σ incidents(d)
+deploymentFrequency  = deployments / |D|           (per day)
+leadTimeForChanges   = median of the non-null daily values in D     (null when none)
+timeToRestoreService = median of the non-null daily values in D     (null when none)
+changeFailureRate    = incidents / max(deployments, 1)              (null when deployments = incidents = 0)
+median               = middle value; the mean of the two middle values for an even count
+partial              = the bucket does not cover its whole calendar period, or holds today (today's data are
+                       still coming in)
+```
+
+Buckets:
+- **summary**: the whole range.
+- **monthly**: each calendar month of the range, oldest first (the current month is `partial`: month to date).
+- **weekly**: each ISO week (Monday → Sunday) touching the range, oldest first, cut to the range (`partial`
+  when cut).
+- **change** per metric: `(last − previous) / previous × 100` where `last` is the newest **complete** month
+  and `previous` the month before it; `null` when either value is null or `previous` is 0.
+
+### E.4 Performance levels
+
+Each summary value (and each breakdown value, E.6) gets a level; `null` when the value is null. Thresholds
+(DORA report):
+
+| Metric | Elite | High | Medium | Low |
+|---|---|---|---|---|
+| Deployment frequency (per day) | ≥ 1 | ≥ 1/7 | ≥ 1/30 | below |
+| Lead time for changes | < 1 day | ≤ 7 days | ≤ 30 days | above |
+| Time to restore service | < 1 hour | < 1 day | ≤ 7 days | above |
+| Change failure rate | ≤ 5 % | ≤ 10 % | ≤ 15 % | above |
+
+Tones: Elite and High → good, Medium → caution, Low → poor. Direction: a **higher** deployment frequency is
+better; a **lower** value is better for the three others (this sets the tone of a change: better → good,
+worse → poor, 0 % → neutral).
+
+### E.5 Screen — the team's `Performance` view
+
+The team screen (§3.2) gains a segmented switch **`Iterations` / `Performance`** in its header, `Iterations`
+selected on entry. `Performance` replaces the iteration rail, the chart card and the right column with the
+view below; the score panel and the blocked-issues rail are not shown. A `← Back to {{GROUP_TERM}}s` control
+heads the content. The header's `Refresh` re-reads the view's DORA reads with `refresh=1`.
+
+**Toolbar**: a segmented range switch `3 months` / `6 months` / `12 months` (6 selected), and the range
+`{start} → {end}`.
+
+**Level 1 — four tiles**, in this order: `Deployment frequency`, `Lead time for changes`,
+`Time to restore service`, `Change failure rate`. Each tile shows:
+- the summary value (E.7 formats), then the level badge (`Elite` / `High` / `Medium` / `Low`, in its tone);
+- the change line `{+n} % ({Mon} vs {Mon})` — whole percent, signed, e.g. `+12 % (Sep vs Aug)`, in the
+  change's tone; none when the change is null;
+- a monthly chart: columns for deployment frequency, a line with dots for the three others; the level
+  thresholds drawn as faint horizontal bands; the month-to-date bucket drawn lighter, its tooltip says
+  `month to date`. Tooltip: the month and the formatted value; for deployment frequency also
+  `{n} deployments`, for change failure rate `{incidents} incidents / {deployments} deployments`.
+
+The whole tile is a control that opens that metric's zoom (level 2).
+
+**Level 2 — a metric's zoom** replaces the tiles:
+- a breadcrumb `Performance › {Metric}` whose first part returns to the tiles (the range is kept);
+- the summary value and level as on the tile, then a granularity switch `Weekly` / `Monthly` (`Weekly`
+  selected) and the chart of that metric at that granularity (same drawing as the tile, bigger, with axis
+  titles: x `Week` / `Month`, y the metric name);
+- **Breakdown** (E.6): a table `Sub-{{GROUP_TERM}}s` when the group has tiles, then `Projects` — name
+  (projects link to GitLab, new tab), value of the zoomed metric, level badge. Rows are sorted best first
+  (E.4 direction), rows without a value last, then by name. The projects table's subtitle is the period it
+  covers: `{start} → {end}`, or `Last 180 days` when the range is longer than 180 days;
+- for `Time to restore service`: **`Incidents ({n})`**, the incidents **closed** in the range, then those
+  still open; for `Change failure rate`: the incidents **created** in the range. Each incident is a row:
+  `#iid`, the severity, the title (wrapped), `Opened {date}`, then `Closed {date} · open {duration}` or
+  `Still open` — linking to GitLab (new tab), newest first. Empty: `No incident in this period.`;
+- `Open in GitLab` — the group's analytics dashboards page `{GITLAB_URL}/groups/{fullPath}/-/analytics/dashboards`,
+  new tab.
+
+**States** (each region on its own, like §14.3):
+
+| State | Literal |
+|---|---|
+| Loading | skeleton tiles / skeleton rows |
+| Failure | the error text verbatim, in the region |
+| `available: false` | *DORA metrics are not available for this {{GROUP_TERM}} (GitLab Ultimate and the Reporter role are required).* |
+| No deployment in the range (summary `deployments = 0` and `incidents = 0`) | *No production deployment in this period.* (tiles still shown) |
+| Breakdown with no row | *No project with DORA data in this period.* |
+
+Below 1100 px the tiles go two by two, then one per row under 700 px.
+
+### E.6 Breakdown and incidents reads
+
+- **Sub-teams**: when the group is a card of the A.3 list with tiles, each tile's E.3 summary over the same
+  range, from that tile's own DORA read (same cache); a failed tile read shows its message in its row (fail
+  open). Otherwise none.
+- **Projects**: `group.dora.projects(startDate, endDate, includeSubgroups: true)` (every page) →
+  `project { fullPath name webUrl dora { metrics(startDate, endDate, interval: ALL, environmentTiers) } }`,
+  over the range, or its **last 180 days** (`end − 179 days → end`) when longer — always the case for 6 and
+  12 months. Values as GitLab sends them (ALL).
+- **Incidents**: `group.issues(includeSubgroups: true, types: [INCIDENT], createdAfter: start)`, the same
+  with `closedAfter: start`, and the same with `state: opened` and no date (incidents opened before the range
+  and still open), every page, merged by id: `iid title webUrl severity createdAt closedAt`.
+  `openSeconds` = closedAt − createdAt for a closed incident, else null. Ordered by createdAt, newest first.
+
+### E.7 Display formats
+
+| Value | Format |
+|---|---|
+| Deployment frequency `v` (per day) | `{v}/day` when v ≥ 1; else `{v×7}/week` when v×7 ≥ 1; else `{v×30}/month` — one decimal (`0/day` for 0) |
+| Duration `s` (seconds) | `{m} min` (whole) under an hour; `{h} h` (one decimal) under a day; else `{d} d` (one decimal) |
+| Change failure rate | percent, one decimal: `8.3 %` |
+| Month / week labels | `Sep 2026` / `Sep 14` (week start) |
+
+### E.8 Routes
+
+`months` as E.2 (missing → 6; invalid → 400); a missing `group` → 400; GitLab errors → 502 `{ error }`
+verbatim. `Metrics = { deploymentFrequency, leadTimeForChanges, timeToRestoreService, changeFailureRate }`,
+each `{ value: number | null, level: "elite" | "high" | "medium" | "low" | null }`.
+
+- `GET /api/dora?group=<fullPath>[&months=][&refresh=1]` → `{ available, tiers: [string], range: { start, end },
+  summary: Metrics & { deployments, incidents }, change: { deploymentFrequency, leadTimeForChanges,
+  timeToRestoreService, changeFailureRate } (each a percent | null), monthly: [Bucket], weekly: [Bucket] }`,
+  `Bucket = { start, end, partial, deployments, incidents, deploymentFrequency, leadTimeForChanges,
+  timeToRestoreService, changeFailureRate }` (raw numbers | null). Unavailable → `available: false`, the
+  summary values null, the lists `[]`.
+- `GET /api/dora/breakdown?group=&months=[&refresh=1]` → `{ period: { start, end }, subteams: [{ fullPath, name,
+  metrics: Metrics | null, error: string | null }], projects: [{ fullPath, name, webUrl, metrics: Metrics }] }`
+- `GET /api/dora/incidents?group=&months=[&refresh=1]` → `{ incidents: [{ iid, title, webUrl, severity,
+  createdAt, closedAt | null, openSeconds | null }] }`
+- `GET /api/dora/teams[?months=][&refresh=1]` → `{ range: { start, end }, tiers, teams: [{ fullPath, name,
+  available, summary: Metrics | null, error: string | null }] }` — teams as Amendment C (each card, then its
+  tiles), each team's failed read in its `error` with `summary: null` (fail open); an unavailable team has
+  `available: false`, a summary of null values and `error: null`.
+- `GET /api/config` also returns `gitlabUrl` (the configured `GITLAB_URL`; `""` in mock mode).
+
 ## Implementation notes (orchestrator decisions, not product behaviour)
 
 - Backend: Go 1.22 + Gin in `backend/` (module `heimdall`). Holds `GITLAB_URL` / `GITLAB_TOKEN`; the browser
@@ -1348,7 +1525,7 @@ work item Status widget) is one of `BLOCKED_STATUSES` (comma-separated, names co
 - Frontend: Vite + React + TypeScript in `frontend/`, Chart.js + react-chartjs-2 + chartjs-plugin-annotation.
   All §7–§12 algorithms are pure TS in `frontend/src/domain/`.
 - HTTP contract (JSON):
-  - `GET /api/config` → `{ groupTerm, rootGroup }`
+  - `GET /api/config` → `{ groupTerm, rootGroup, gitlabUrl }` (`gitlabUrl`: Amendment E)
   - `GET /api/groups[?refresh=1]` → `GroupCard[]` = `{ fullPath, name, segment, children: GroupTile[] }`,
     `GroupTile = { fullPath, name, segment }`
   - `GET /api/iterations?group=<fullPath>` → `Iteration[]` newest-first, **unfiltered** (upcoming included):

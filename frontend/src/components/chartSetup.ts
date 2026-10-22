@@ -2,6 +2,8 @@
 // useChartTheme() reads the design tokens (src/index.css) from <html> at runtime and re-reads them whenever
 // `data-theme` changes; the components only ever receive token values ("no colour in code", STYLEGUIDE.md §1).
 import {
+  BarController,
+  BarElement,
   CategoryScale,
   Chart,
   Filler,
@@ -17,6 +19,8 @@ import annotationPlugin from 'chartjs-plugin-annotation'
 import { useEffect, useState } from 'react'
 
 Chart.register(
+  BarController,
+  BarElement,
   LineController,
   LineElement,
   PointElement,
@@ -46,6 +50,11 @@ export interface ChartTheme {
   totalScope: string
   info: string
   risk: string
+  /** Amendment E: the DORA series (the accent) and the level bands / tones. */
+  accent: string
+  good: string
+  caution: string
+  poor: string
 }
 
 /**
@@ -68,6 +77,10 @@ const TOKENS: Record<keyof ChartTheme, [string, string]> = {
   totalScope: ['--total-scope', 'rgba(60, 60, 67, 0.6)'],
   info: ['--info', '#007aff'],
   risk: ['--risk', '#ff3b30'],
+  accent: ['--blue', '#007aff'],
+  good: ['--good', '#34c759'],
+  caution: ['--caution', '#ff9500'],
+  poor: ['--poor', '#ff3b30'],
 }
 
 /** Reads the current token values from <html>. */

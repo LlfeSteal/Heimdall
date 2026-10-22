@@ -1,7 +1,18 @@
 // TanStack Query hooks. Refresh generations / entry counters live in the query keys so every refresh or
 // re-entry is a fresh request (docs/conformance/screens.md §2).
 import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getBlocked, getConfig, getGroups, getIterations, getReports, getSprintBlocked } from './client'
+import {
+  getBlocked,
+  getConfig,
+  getDora,
+  getDoraBreakdown,
+  getDoraIncidents,
+  getGroups,
+  getIterations,
+  getReports,
+  getSprintBlocked,
+} from './client'
+import type { DoraMonths } from './types'
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -65,3 +76,38 @@ export const useSprintBlocked = (group: string, iteration: string | undefined, e
     queryFn: () => getSprintBlocked(group, iteration!, gen > 0),
     enabled: !!iteration,
   })
+
+/**
+ * The Performance view's DORA reads (Amendment E): one key per group entry, range and Performance Refresh
+ * generation (the view has its own, so the review's Refresh never re-reads them and theirs never re-reads the
+ * reports). Like the group list, `refresh=1` goes with the first read of a freshly bumped key only: a later
+ * re-read of that key (a zoom reopened, a round trip through `Iterations`) goes through the backend cache.
+ */
+function useDoraRead<T>(
+  name: string,
+  read: (group: string, months: DoraMonths, refresh: boolean) => Promise<T>,
+  group: string,
+  months: DoraMonths,
+  entry: number,
+  gen: number,
+  enabled = true,
+) {
+  const client = useQueryClient()
+  const queryKey = [name, group, months, entry, gen]
+  return useQuery({
+    queryKey,
+    queryFn: () => read(group, months, gen > 0 && client.getQueryData(queryKey) === undefined),
+    enabled,
+  })
+}
+
+export const useDora = (group: string, months: DoraMonths, entry: number, gen: number) =>
+  useDoraRead('dora', getDora, group, months, entry, gen)
+
+/** The zoom's breakdown (E.6): read only while a zoom is open. */
+export const useDoraBreakdown = (group: string, months: DoraMonths, entry: number, gen: number, enabled: boolean) =>
+  useDoraRead('dora-breakdown', getDoraBreakdown, group, months, entry, gen, enabled)
+
+/** The zoom's incidents (E.6): read only in the Time to restore service / Change failure rate zooms. */
+export const useDoraIncidents = (group: string, months: DoraMonths, entry: number, gen: number, enabled: boolean) =>
+  useDoraRead('dora-incidents', getDoraIncidents, group, months, entry, gen, enabled)

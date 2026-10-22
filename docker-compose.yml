@@ -16,6 +16,8 @@ services:
       GITLAB_MOCK: ${GITLAB_MOCK:-0}
       # GitLab statuses of a blocked issue (Amendment D), comma-separated. Empty: Blocked.
       BLOCKED_STATUSES: ${BLOCKED_STATUSES:-}
+      # Deployment tiers counted by the DORA metrics (Amendment E), comma-separated. Empty: PRODUCTION.
+      DORA_ENVIRONMENT_TIERS: ${DORA_ENVIRONMENT_TIERS:-}
       GIN_MODE: release
     expose:
       - "8080"

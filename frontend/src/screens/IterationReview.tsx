@@ -1,9 +1,11 @@
-// Screen 2 — iteration review (SPEC §3.2): header, iteration rail, chart card, annotations rail.
-// Owns the selection, the view, the reports refresh generation and the annotation lifecycle; keyed by the
-// entry counter so (re-)entering a group starts clean and leaving clears everything (§10.3).
+// Screen 2 — iteration review (SPEC §3.2): header, iteration rail, chart card, annotations rail — or, with the
+// header's `Performance` switch (Amendment E), the team's DORA view in place of the rail, card and right column.
+// Owns the selection, the view, the mode, the reports and DORA refresh generations and the annotation
+// lifecycle; keyed by the entry counter so (re-)entering a group starts clean (on `Iterations`) and leaving
+// clears everything (§10.3).
 import type { UseQueryResult } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
-import type { GroupTile, Iteration, IterationReport } from '../api/types'
+import type { DoraMetricKey, DoraMonths, GroupTile, Iteration, IterationReport } from '../api/types'
 import { useIterations, useReports, useSprintBlocked } from '../api/queries'
 import { type UseAnnotationsResult, useAnnotations } from '../annotations/useAnnotations'
 import { AnnotationDialog } from '../components/AnnotationDialog'
@@ -19,9 +21,11 @@ import { MetricsStrip } from '../components/MetricsStrip'
 import { ScorePanel, type ScoreState } from '../components/ScorePanel'
 import { NO_SCORE, closedForScore, predictability, presentScore } from '../domain/predictability'
 import { S } from '../strings'
+import { Performance } from './Performance'
 import { useTimedOut } from './useTimedOut'
 
 type View = 'burndown' | 'burnup'
+type Mode = 'iterations' | 'performance'
 
 interface Props {
   /** Group-entry counter: part of the iterations / reports query keys so every entry re-reads (§14.2). */
@@ -37,6 +41,12 @@ export function IterationReview({ entry, group, term, onBack }: Props) {
   const [choice, setChoice] = useState<string | null>(null)
   const [view, setView] = useState<View>('burndown')
   const [gen, setGen] = useState(0)
+  // Amendment E: the Performance view's state lives here, so a round trip through `Iterations` keeps it.
+  const [mode, setMode] = useState<Mode>('iterations')
+  const [doraGen, setDoraGen] = useState(0)
+  const [months, setMonths] = useState<DoraMonths>(6)
+  const [metric, setMetric] = useState<DoraMetricKey | null>(null)
+  const performance = mode === 'performance'
 
   const list = iterations.data ?? []
   // §5.3 / ledger #6: auto-selection scans the UNFILTERED list.
@@ -73,47 +83,78 @@ export function IterationReview({ entry, group, term, onBack }: Props) {
             <span className="group-path">{group.fullPath}</span>
           </div>
         </div>
-        {/* The score sits here only while no iteration is chosen (§3.2). */}
-        {!selected && scorePanel}
+        {/* The score sits here only while no iteration is chosen (§3.2); never in Performance (E.5). */}
+        {!performance && !selected && scorePanel}
         <div className="toolbar-actions">
-          <button type="button" className="refresh" onClick={() => setGen((g) => g + 1)}>
+          <div
+            className="toggle-group mode-switch"
+            role="group"
+            aria-label={`${S.modeIterations} / ${S.modePerformance}`}
+          >
+            <button type="button" aria-pressed={!performance} onClick={() => setMode('iterations')}>
+              {S.modeIterations}
+            </button>
+            <button type="button" aria-pressed={performance} onClick={() => setMode('performance')}>
+              {S.modePerformance}
+            </button>
+          </div>
+          {/* Refresh re-reads what is on screen: the reports, or only the DORA reads in Performance (E.5). */}
+          <button
+            type="button"
+            className="refresh"
+            onClick={() => (performance ? setDoraGen((g) => g + 1) : setGen((g) => g + 1))}
+          >
             <RefreshIcon size={15} />
             {S.refresh}
           </button>
           <AppearanceSwitch />
         </div>
       </header>
-      <div className="content review-grid">
-        <IterationChooser
+      {performance ? (
+        <Performance
+          group={group}
           term={term}
-          iterations={iterations}
-          selectedId={selected?.id ?? null}
-          onSelect={setChoice}
+          entry={entry}
+          gen={doraGen}
+          months={months}
+          onMonths={setMonths}
+          metric={metric}
+          onMetric={setMetric}
           onBack={onBack}
         />
-        <main className="centre">
-          {selected ? (
-            <ChartCard
-              selected={selected}
-              reports={reports}
-              scorePanel={scorePanel}
-              view={view}
-              onView={setView}
-              ann={ann}
-            />
-          ) : (
-            <div className="empty-state centre-placeholder">
-              <CalendarIcon size={40} className="empty-icon" />
-              <p>{S.selectIteration}</p>
-            </div>
-          )}
-        </main>
-        {/* Right column: the annotations, then (burndown view) the sprint's blocked issues — Amendment D. */}
-        <div className="right-column">
-          <AnnotationList annotations={ann.annotations} onEdit={ann.editFromList} onDelete={ann.remove} />
-          {selected && view === 'burndown' && <BlockedIssues query={blocked} />}
+      ) : (
+        <div className="content review-grid">
+          <IterationChooser
+            term={term}
+            iterations={iterations}
+            selectedId={selected?.id ?? null}
+            onSelect={setChoice}
+            onBack={onBack}
+          />
+          <main className="centre">
+            {selected ? (
+              <ChartCard
+                selected={selected}
+                reports={reports}
+                scorePanel={scorePanel}
+                view={view}
+                onView={setView}
+                ann={ann}
+              />
+            ) : (
+              <div className="empty-state centre-placeholder">
+                <CalendarIcon size={40} className="empty-icon" />
+                <p>{S.selectIteration}</p>
+              </div>
+            )}
+          </main>
+          {/* Right column: the annotations, then (burndown view) the sprint's blocked issues — Amendment D. */}
+          <div className="right-column">
+            <AnnotationList annotations={ann.annotations} onEdit={ann.editFromList} onDelete={ann.remove} />
+            {selected && view === 'burndown' && <BlockedIssues query={blocked} />}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

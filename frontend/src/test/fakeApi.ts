@@ -7,12 +7,18 @@
 //   GET /api/reports?group=<fullPath>[&refresh=1] → estate.reports[group] ?? []
 //   GET /api/blocked[?refresh=1]            → estate.blocked ?? nobody blocked            (Amendment D)
 //   GET /api/iterations/blocked?group=&iteration=[&refresh=1] → estate.sprintBlocked[iteration] ?? none
+//   GET /api/dora?group=[&months=][&refresh=1]          → estate.dora[group][months] ?? unavailable  (Amendment E)
+//   GET /api/dora/breakdown?group=[&months=][&refresh=1] → estate.doraBreakdown[group][months] ?? no row
+//   GET /api/dora/incidents?group=[&months=][&refresh=1] → estate.doraIncidents[group][months] ?? none
+//   GET /api/dora/teams[?months=][&refresh=1]           → every offered group's summary (doraTeamsOf)
+//   (DORA routes: `months` missing ⇒ 6; not 3, 6 or 12 ⇒ 400; missing `group` ⇒ 400 — E.8)
 //   errors: non-2xx with { error: "<verbatim message>" }
 //
 // URLs are parsed (pathname + query), so the builder may use any equivalent encoding
 // (`encodeURIComponent`, `URLSearchParams`, relative or absolute URL, Request object).
 
-import { estate as defaultEstate, type Estate } from './fixtures'
+import type { DoraMonths } from '../api/types'
+import { doraPeriod, doraTeamsOf, estate as defaultEstate, unavailableDora, type Estate } from './fixtures'
 
 export interface ApiCall {
   /** URL path, e.g. `/api/reports`. */
@@ -23,6 +29,8 @@ export interface ApiCall {
   iteration: string | null
   /** true iff the query carries `refresh=1`. */
   refresh: boolean
+  /** `months` query parameter as a number (DORA routes, Amendment E), or null when absent. */
+  months: number | null
   /** The raw URL as passed to fetch. */
   url: string
 }
@@ -43,6 +51,8 @@ export interface FakeApiOptions {
 export interface CountFilter {
   group?: string
   refresh?: boolean
+  /** `months` query parameter (null = absent). */
+  months?: number | null
 }
 
 export interface FakeApi {
@@ -112,6 +122,28 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
             blocked: [],
           },
         }
+      case '/api/dora':
+      case '/api/dora/breakdown':
+      case '/api/dora/incidents':
+      case '/api/dora/teams': {
+        const months = (call.months ?? 6) as DoraMonths
+        if (![3, 6, 12].includes(months)) return errorReply('months must be 3, 6 or 12', 400)
+        if (call.path === '/api/dora/teams') return { body: doraTeamsOf(estate, months) }
+        if (!call.group) return errorReply('missing group', 400)
+        if (call.path === '/api/dora') {
+          return { body: estate.dora?.[call.group]?.[months] ?? unavailableDora(months, estate.today) }
+        }
+        if (call.path === '/api/dora/breakdown') {
+          return {
+            body: estate.doraBreakdown?.[call.group]?.[months] ?? {
+              period: doraPeriod(months, estate.today),
+              subteams: [],
+              projects: [],
+            },
+          }
+        }
+        return { body: estate.doraIncidents?.[call.group]?.[months] ?? { incidents: [] } }
+      }
       default:
         return errorReply(`not found: ${call.path}`, 404)
     }
@@ -126,6 +158,7 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
       group: u.searchParams.get('group'),
       iteration: u.searchParams.get('iteration'),
       refresh: u.searchParams.get('refresh') === '1',
+      months: u.searchParams.has('months') ? Number(u.searchParams.get('months')) : null,
       url: raw,
     }
     calls.push(call)
@@ -146,7 +179,8 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
         (c) =>
           c.path === path &&
           (filter.group === undefined || c.group === filter.group) &&
-          (filter.refresh === undefined || c.refresh === filter.refresh),
+          (filter.refresh === undefined || c.refresh === filter.refresh) &&
+          (filter.months === undefined || c.months === filter.months),
       ).length,
     setOverride: (next) => {
       override = next

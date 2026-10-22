@@ -4,6 +4,11 @@
 // (both views); this mock records the props of the latest render so tests can assert the datasets,
 // options (annotation plugin config, tooltip callbacks, title, onClick) exactly as Chart.js would get them.
 // Test-only.
+//
+// Amendment E (DORA): `Bar` and `Chart` are mocked too, and EVERY rendered chart (Line, Bar, Chart) is kept in
+// a registry, so a screen with several charts (the four tiles) can be inspected per chart: `chartIn(region)`
+// returns the props of the one chart rendered inside `region`.
+import { useId } from 'react'
 
 export interface CapturedDataset {
   label: string
@@ -20,16 +25,106 @@ export interface CapturedLineProps {
 
 const state: { last: CapturedLineProps | null; renders: number } = { last: null, renders: 0 }
 
+/** Which react-chartjs-2 component rendered a chart. */
+export type ChartKind = 'line' | 'bar' | 'chart'
+
+export interface CapturedChart {
+  kind: ChartKind
+  props: CapturedLineProps
+}
+
+const registry = new Map<string, CapturedChart>()
+
+function useCapture(kind: ChartKind, props: CapturedLineProps): string {
+  const id = useId()
+  registry.set(id, { kind, props })
+  return id
+}
+
 export function Line(props: CapturedLineProps) {
   state.last = props
   state.renders += 1
-  return <div data-testid="chart-line" />
+  const id = useCapture('line', props)
+  return <div data-testid="chart-line" data-chart-id={id} />
+}
+
+export function Bar(props: CapturedLineProps) {
+  const id = useCapture('bar', props)
+  return <div data-testid="chart-bar" data-chart-id={id} />
+}
+
+/** react-chartjs-2's generic `<Chart type=…>`. */
+export function Chart(props: CapturedLineProps) {
+  const id = useCapture('chart', props)
+  return <div data-testid="chart-generic" data-chart-id={id} />
 }
 
 /** Clears the captured props (call in beforeEach). */
 export function resetChartMock(): void {
   state.last = null
   state.renders = 0
+  registry.clear()
+}
+
+/** The one chart (any kind) rendered inside `region`; throws when there is none or more than one. */
+export function chartIn(region: HTMLElement): CapturedChart {
+  const nodes = region.querySelectorAll<HTMLElement>('[data-chart-id]')
+  if (nodes.length !== 1) throw new Error(`expected one chart in the region, found ${nodes.length}`)
+  const found = registry.get(nodes[0].dataset.chartId!)
+  if (!found) throw new Error('chart not captured')
+  return found
+}
+
+/** True when the chart draws columns: a `<Bar>`, a `<Chart type="bar">`, or bar datasets. */
+export function isBarChart(chart: CapturedChart): boolean {
+  const { kind, props } = chart
+  return (
+    kind === 'bar' ||
+    props.type === 'bar' ||
+    (props.data.datasets.length > 0 && props.data.datasets.every((d) => d.type === 'bar'))
+  )
+}
+
+const lines = (out: unknown): string[] =>
+  out === undefined || out === null || out === '' ? [] : (Array.isArray(out) ? out : [out]).map(String)
+
+/**
+ * Every tooltip line Chart.js would show for the point at `index` of the first dataset: title (the axis label
+ * when no `title` callback), beforeBody, label, afterLabel, afterBody, footer — joined by '\n'.
+ */
+export function tooltipTextIn(chart: CapturedChart, index: number): string {
+  const { props } = chart
+  const callbacks = props.options?.plugins?.tooltip?.callbacks ?? {}
+  const dataset = props.data.datasets[0]
+  const raw = dataset?.data?.[index] ?? null
+  const label = props.data.labels?.[index]
+  const item = {
+    dataIndex: index,
+    index,
+    datasetIndex: 0,
+    dataset,
+    label,
+    raw,
+    parsed: { x: index, y: raw },
+    formattedValue: String(raw),
+    chart: {},
+  }
+  const items = [item]
+  const out: string[] = []
+  out.push(...(typeof callbacks.title === 'function' ? lines(callbacks.title(items)) : lines(label)))
+  if (typeof callbacks.beforeBody === 'function') out.push(...lines(callbacks.beforeBody(items)))
+  if (typeof callbacks.label === 'function') out.push(...lines(callbacks.label(item)))
+  if (typeof callbacks.afterLabel === 'function') out.push(...lines(callbacks.afterLabel(item)))
+  if (typeof callbacks.afterBody === 'function') out.push(...lines(callbacks.afterBody(items)))
+  if (typeof callbacks.footer === 'function') out.push(...lines(callbacks.footer(items)))
+  return out.join('\n')
+}
+
+/** chartjs-plugin-annotation entries of a captured chart (object map or array). */
+export function annotationsOf(chart: CapturedChart): any[] {
+  const a = chart.props.options?.plugins?.annotation?.annotations
+  if (!a) return []
+  return Array.isArray(a) ? a : Object.values(a)
 }
 
 /** Props of the most recent `<Line>` render; throws when no chart has been rendered. */

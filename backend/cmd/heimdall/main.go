@@ -35,8 +35,9 @@ func main() {
 
 	svc := service.New(newClient(cfg), service.Options{
 		RootGroup: cfg.RootGroup, ReadTimeout: cfg.ReadTimeout, BlockedStatuses: cfg.BlockedStatuses,
+		DoraTiers: cfg.DoraTiers,
 	})
-	router := api.NewRouter(api.AppConfig{GroupTerm: cfg.GroupTerm, RootGroup: cfg.RootGroup}, svc)
+	router := api.NewRouter(api.AppConfig{GroupTerm: cfg.GroupTerm, RootGroup: cfg.RootGroup, GitLabURL: gitlabURL(cfg)}, svc)
 	router.NoRoute(fallback(cfg.StaticDir))
 
 	srv := &http.Server{
@@ -58,6 +59,15 @@ func newClient(cfg config.Config) gitlab.Client {
 		gitlab.Options{MaxConcurrency: cfg.MaxConcurrency})
 }
 
+// gitlabURL is the GitLab address the browser links to; none in mock mode, where the fixture's
+// links point nowhere real.
+func gitlabURL(cfg config.Config) string {
+	if cfg.Mock {
+		return ""
+	}
+	return cfg.GitLabURL
+}
+
 // logStartup describes the configuration; the token is never logged.
 func logStartup(cfg config.Config) {
 	source := "GitLab " + cfg.GitLabURL
@@ -69,6 +79,7 @@ func logStartup(cfg config.Config) {
 	if len(cfg.BlockedStatuses) > 0 {
 		log.Printf("heimdall: blocked issues have the status %s", strings.Join(cfg.BlockedStatuses, " or "))
 	}
+	log.Printf("heimdall: DORA metrics count the %s deployment tiers", strings.Join(cfg.DoraTiers, ", "))
 	if cfg.StaticDir != "" {
 		log.Printf("heimdall: serving SPA from %s", cfg.StaticDir)
 	}

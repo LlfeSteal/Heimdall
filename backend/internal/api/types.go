@@ -4,6 +4,8 @@ package api
 type AppConfig struct {
 	GroupTerm string `json:"groupTerm"`
 	RootGroup string `json:"rootGroup"`
+	// GitLabURL is the configured GITLAB_URL (the Performance view links to GitLab), "" in mock mode.
+	GitLabURL string `json:"gitlabUrl"`
 }
 
 type GroupTile struct {
@@ -136,4 +138,126 @@ type Blocked struct {
 	Statuses []string       `json:"statuses"`
 	Teams    []TeamBlocked  `json:"teams"`
 	Summary  BlockedSummary `json:"summary"`
+}
+
+// DoraMetric is one DORA value with its performance level (Amendment E.4); both nil when GitLab
+// has no value.
+type DoraMetric struct {
+	Value *float64 `json:"value"`
+	Level *string  `json:"level"` // "elite" | "high" | "medium" | "low"
+}
+
+// DoraMetrics is the four rated DORA values.
+type DoraMetrics struct {
+	DeploymentFrequency  DoraMetric `json:"deploymentFrequency"`  // per day
+	LeadTimeForChanges   DoraMetric `json:"leadTimeForChanges"`   // seconds
+	TimeToRestoreService DoraMetric `json:"timeToRestoreService"` // seconds
+	ChangeFailureRate    DoraMetric `json:"changeFailureRate"`    // a FRACTION
+}
+
+// DoraSummary is the whole range: its rated values and the counts behind them.
+type DoraSummary struct {
+	DoraMetrics
+	Deployments float64 `json:"deployments"`
+	Incidents   float64 `json:"incidents"`
+}
+
+// DoraChange is each metric's change in PERCENT, newest complete month against the one before it;
+// nil when it cannot be computed.
+type DoraChange struct {
+	DeploymentFrequency  *float64 `json:"deploymentFrequency"`
+	LeadTimeForChanges   *float64 `json:"leadTimeForChanges"`
+	TimeToRestoreService *float64 `json:"timeToRestoreService"`
+	ChangeFailureRate    *float64 `json:"changeFailureRate"`
+}
+
+// DoraBucket is one month or ISO week of the range (Amendment E.3), raw values. Start and End are
+// YYYY-MM-DD, cut to the range; Partial when cut or holding today.
+type DoraBucket struct {
+	Start                string   `json:"start"`
+	End                  string   `json:"end"`
+	Partial              bool     `json:"partial"`
+	Deployments          float64  `json:"deployments"`
+	Incidents            float64  `json:"incidents"`
+	DeploymentFrequency  *float64 `json:"deploymentFrequency"`
+	LeadTimeForChanges   *float64 `json:"leadTimeForChanges"`
+	TimeToRestoreService *float64 `json:"timeToRestoreService"`
+	ChangeFailureRate    *float64 `json:"changeFailureRate"`
+}
+
+// DoraRange is a period of calendar days, both included (YYYY-MM-DD).
+type DoraRange struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+// Dora is the body of GET /api/dora (Amendment E.8). When GitLab has no DORA data for the group
+// (licence or permission), Available is false, every value null and the lists empty.
+type Dora struct {
+	Available bool         `json:"available"`
+	Tiers     []string     `json:"tiers"` // the deployment tiers counted
+	Range     DoraRange    `json:"range"`
+	Summary   DoraSummary  `json:"summary"`
+	Change    DoraChange   `json:"change"`
+	Monthly   []DoraBucket `json:"monthly"`
+	Weekly    []DoraBucket `json:"weekly"`
+}
+
+// DoraSubteam is a tile of the card being viewed with its summary values; Metrics is nil and Error
+// GitLab's message when its read failed (fail open).
+type DoraSubteam struct {
+	FullPath string       `json:"fullPath"`
+	Name     string       `json:"name"`
+	Metrics  *DoraMetrics `json:"metrics"`
+	Error    *string      `json:"error"`
+}
+
+// DoraProject is a project of the group with GitLab's values over the breakdown period.
+type DoraProject struct {
+	FullPath string      `json:"fullPath"`
+	Name     string      `json:"name"`
+	WebURL   string      `json:"webUrl"`
+	Metrics  DoraMetrics `json:"metrics"`
+}
+
+// DoraBreakdown is the body of GET /api/dora/breakdown (Amendment E.6). Period is the projects'
+// period: the range, or its last 180 days when longer.
+type DoraBreakdown struct {
+	Period   DoraRange     `json:"period"`
+	Subteams []DoraSubteam `json:"subteams"`
+	Projects []DoraProject `json:"projects"`
+}
+
+// DoraIncident is an incident created or closed in the range. OpenSeconds is closedAt − createdAt
+// for a closed incident, else nil.
+type DoraIncident struct {
+	IID         string   `json:"iid"`
+	Title       string   `json:"title"`
+	WebURL      string   `json:"webUrl"`
+	Severity    string   `json:"severity"` // GitLab's value: UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL
+	CreatedAt   string   `json:"createdAt"`
+	ClosedAt    *string  `json:"closedAt"`
+	OpenSeconds *float64 `json:"openSeconds"`
+}
+
+// DoraIncidents is the body of GET /api/dora/incidents, newest first.
+type DoraIncidents struct {
+	Incidents []DoraIncident `json:"incidents"`
+}
+
+// DoraTeam is one offered group (card or tile) and its summary values; Summary is nil and Error
+// GitLab's message when its read failed (fail open).
+type DoraTeam struct {
+	FullPath  string       `json:"fullPath"`
+	Name      string       `json:"name"`
+	Available bool         `json:"available"`
+	Summary   *DoraMetrics `json:"summary"`
+	Error     *string      `json:"error"`
+}
+
+// DoraTeams is the body of GET /api/dora/teams (Amendment E.8).
+type DoraTeams struct {
+	Range DoraRange  `json:"range"`
+	Tiers []string   `json:"tiers"`
+	Teams []DoraTeam `json:"teams"`
 }

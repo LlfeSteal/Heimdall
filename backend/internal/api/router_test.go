@@ -101,12 +101,12 @@ func TestHealth(t *testing.T) {
 	}
 }
 
-// Implementation notes: GET /api/config → { groupTerm, rootGroup }.
+// Implementation notes: GET /api/config → { groupTerm, rootGroup, gitlabUrl } (gitlabUrl: Amendment E).
 func TestConfig(t *testing.T) {
 	h := newHarness(t)
 	m := decode[map[string]any](t, h.getOK(t, "/api/config"))
-	wantKeys(t, "config", m, "groupTerm", "rootGroup")
-	if m["groupTerm"] != "ART" || m["rootGroup"] != "org/delivery" {
+	wantKeys(t, "config", m, "groupTerm", "rootGroup", "gitlabUrl")
+	if m["groupTerm"] != "ART" || m["rootGroup"] != "org/delivery" || m["gitlabUrl"] != "" {
 		t.Errorf("config = %v", m)
 	}
 }

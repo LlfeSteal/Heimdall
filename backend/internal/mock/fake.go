@@ -23,6 +23,9 @@ const (
 	MethodIterations       = "Iterations"
 	MethodReports          = "Reports"
 	MethodSprintIssues     = "SprintIssues"
+	MethodDoraDaily        = "DoraDaily"
+	MethodDoraProjects     = "DoraProjects"
+	MethodIncidents        = "Incidents"
 )
 
 // Fake is an in-memory GitLab. Behaviour mirrors the real GraphQL API:
@@ -32,7 +35,11 @@ const (
 //   - Reports returns the newest gitlab.MaxReportIterations items by the §5.1
 //     rule (like *gitlab.HTTPClient), in stored order;
 //   - Iterations returns all stored iterations (without reports), stored order;
-//   - DescendantGroups returns the stored list verbatim (no filtering).
+//   - DescendantGroups returns the stored list verbatim (no filtering);
+//   - DoraDaily returns the stored rows dated in [start, end], oldest first; a
+//     group never set has no row and available false (`group: null`);
+//   - DoraProjects returns the stored list; Incidents the stored incidents
+//     created or closed at or after since, or still open, stored order.
 //
 // Every call is counted per (method, path) BEFORE any delay/gate, so a call
 // that is blocked is already visible in Calls.
@@ -41,7 +48,12 @@ type Fake struct {
 	descendants map[string][]gitlab.Group
 	iterations  map[string][]gitlab.IterationReport
 	issues      map[string][]gitlab.SprintIssue // key: path + "\x00" + iteration ID
-	errs        map[string]error                // key method+"\x00"+path; method "" = any
+	dora        map[string]doraData
+	projects    map[string][]gitlab.DoraProject
+	incidents   map[string][]gitlab.Incident
+	doraCalls   map[string]doraCall  // key method+"\x00"+path: the last DoraDaily / DoraProjects call
+	since       map[string]time.Time // path → the last Incidents call's since
+	errs        map[string]error     // key method+"\x00"+path; method "" = any
 	delay       time.Duration
 	gate        chan struct{}
 	calls       map[string]int
@@ -55,6 +67,11 @@ func NewFake() *Fake {
 		descendants: map[string][]gitlab.Group{},
 		iterations:  map[string][]gitlab.IterationReport{},
 		issues:      map[string][]gitlab.SprintIssue{},
+		dora:        map[string]doraData{},
+		projects:    map[string][]gitlab.DoraProject{},
+		incidents:   map[string][]gitlab.Incident{},
+		doraCalls:   map[string]doraCall{},
+		since:       map[string]time.Time{},
 		errs:        map[string]error{},
 		calls:       map[string]int{},
 		inFlight:    map[string]int{},
@@ -83,6 +100,60 @@ func (f *Fake) SetSprintIssues(group, iterationID string, issues []gitlab.Sprint
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.issues[pathKey(group)+"\x00"+iterationID] = append([]gitlab.SprintIssue{}, issues...)
+}
+
+type doraData struct {
+	days      []gitlab.DoraDay
+	available bool
+}
+
+type doraCall struct {
+	start, end time.Time
+	tiers      []string
+}
+
+// SetDora makes the group's DORA metrics available with these DAILY rows (nil = no row).
+func (f *Fake) SetDora(group string, days []gitlab.DoraDay) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dora[pathKey(group)] = doraData{days: append([]gitlab.DoraDay{}, days...), available: true}
+}
+
+// SetDoraUnavailable makes GitLab answer `dora: null` for the group (licence or permission).
+func (f *Fake) SetDoraUnavailable(group string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dora[pathKey(group)] = doraData{}
+}
+
+// SetDoraProjects sets what DoraProjects(group) returns.
+func (f *Fake) SetDoraProjects(group string, ps []gitlab.DoraProject) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.projects[pathKey(group)] = append([]gitlab.DoraProject{}, ps...)
+}
+
+// SetIncidents sets the incidents of the group (and its subgroups).
+func (f *Fake) SetIncidents(group string, is []gitlab.Incident) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.incidents[pathKey(group)] = append([]gitlab.Incident{}, is...)
+}
+
+// LastDoraRange returns the arguments of the last DoraDaily or DoraProjects (method) call for
+// group; zero values when there was none.
+func (f *Fake) LastDoraRange(method, group string) (start, end time.Time, tiers []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := f.doraCalls[method+"\x00"+pathKey(group)]
+	return c.start, c.end, c.tiers
+}
+
+// LastIncidentsSince returns the since of the last Incidents call for group.
+func (f *Fake) LastIncidentsSince(group string) time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.since[pathKey(group)]
 }
 
 // SetError makes method (or every method when method == "") fail for path
@@ -252,6 +323,74 @@ func (f *Fake) SprintIssues(ctx context.Context, group, iterationID string) ([]g
 		}
 	}
 	return out, nil
+}
+
+// DoraDaily implements gitlab.Client.
+func (f *Fake) DoraDaily(ctx context.Context, group string, start, end time.Time, tiers []string) ([]gitlab.DoraDay, bool, error) {
+	f.recordDoraCall(MethodDoraDaily, group, start, end, tiers)
+	leave, err := f.enter(ctx, MethodDoraDaily, group)
+	defer leave()
+	if err != nil {
+		return nil, false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	data := f.dora[pathKey(group)]
+	first, last := start.Format(time.DateOnly), end.Format(time.DateOnly)
+	out := []gitlab.DoraDay{}
+	for _, d := range data.days {
+		if d.Date >= first && d.Date <= last {
+			out = append(out, d)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	return out, data.available, nil
+}
+
+// DoraProjects implements gitlab.Client.
+func (f *Fake) DoraProjects(ctx context.Context, group string, start, end time.Time, tiers []string) ([]gitlab.DoraProject, error) {
+	f.recordDoraCall(MethodDoraProjects, group, start, end, tiers)
+	leave, err := f.enter(ctx, MethodDoraProjects, group)
+	defer leave()
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]gitlab.DoraProject{}, f.projects[pathKey(group)]...), nil
+}
+
+// Incidents implements gitlab.Client.
+func (f *Fake) Incidents(ctx context.Context, group string, since time.Time) ([]gitlab.Incident, error) {
+	f.mu.Lock()
+	f.since[pathKey(group)] = since
+	f.mu.Unlock()
+	leave, err := f.enter(ctx, MethodIncidents, group)
+	defer leave()
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []gitlab.Incident{}
+	for _, in := range f.incidents[pathKey(group)] {
+		if in.ClosedAt == nil || notBefore(in.CreatedAt, since) || notBefore(*in.ClosedAt, since) {
+			out = append(out, in)
+		}
+	}
+	return out, nil
+}
+
+func (f *Fake) recordDoraCall(method, group string, start, end time.Time, tiers []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.doraCalls[method+"\x00"+pathKey(group)] = doraCall{start: start, end: end, tiers: append([]string(nil), tiers...)}
+}
+
+// notBefore reports whether the RFC 3339 time ts is at or after t (false when unreadable).
+func notBefore(ts string, t time.Time) bool {
+	at, err := time.Parse(time.RFC3339, ts)
+	return err == nil && !at.Before(t)
 }
 
 // newestInStoredOrder keeps the n newest of src (§5.1 rule) without

@@ -93,6 +93,7 @@ backend:
 | `config.rootGroup` | `""` | **Required.** `ROOT_GROUP`: full path of the parent GitLab group |
 | `config.groupTerm` | `Team` | `GROUP_TERM`: noun for groups in the UI |
 | `config.blockedStatuses` | `""` | `BLOCKED_STATUSES`: GitLab statuses of a blocked issue, comma-separated (backend default `Blocked`) |
+| `config.doraEnvironmentTiers` | `""` | `DORA_ENVIRONMENT_TIERS`: deployment tiers counted by the DORA metrics, comma-separated among `PRODUCTION`, `STAGING`, `TESTING`, `DEVELOPMENT`, `OTHER` (backend default `PRODUCTION`; an unknown tier stops the backend at start-up) |
 | `config.mock` | `false` | `GITLAB_MOCK=1`: serve built-in fixture data |
 | `config.maxConcurrency` | `""` | `GITLAB_MAX_CONCURRENCY` (backend default 12) |
 | `config.readTimeout` | `""` | `GITLAB_READ_TIMEOUT`, e.g. `90s` (backend default 90s) |

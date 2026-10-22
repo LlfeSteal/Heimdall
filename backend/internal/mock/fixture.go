@@ -110,6 +110,13 @@ func Team1SprintIssues() []gitlab.SprintIssue {
 // (Team1ReportError, null series). alpha/team-2 and beta have the same calendar
 // but every series is empty (team-2 iid 1: report null). gamma has no
 // iterations. Every read of delta fails with DeltaError.
+//
+// DORA (Amendment E): the data-bearing groups have 420 days of DAILY rows up to
+// today, each with its own profile (alpha deploys several times a working day,
+// beta/x about once a fortnight); beta answers `dora: null` (not available),
+// gamma has nothing. alpha (its subgroups' included) and beta/x have projects,
+// team-1 none; alpha has incidents in the last six months, closed and still
+// open (one of them opened about 200 days ago); team-1 has none.
 func Fixture(today time.Time) *Fake {
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 	f := NewFake()
@@ -139,7 +146,136 @@ func Fixture(today time.Time) *Fake {
 	f.SetSprintIssues(PathAlpha, "gid://gitlab/Iteration/10107", Team1SprintIssues()[:1])
 	f.SetIterations(PathGamma, nil)
 	f.SetError("", PathDelta, errors.New(DeltaError))
+	setDoraFixture(f, today)
 	return f
+}
+
+// doraProfile shapes a group's generated DAILY DORA rows.
+type doraProfile struct {
+	seed        uint32
+	perWorkDay  float64 // mean deployments on a working day (weekends: a tenth)
+	leadHours   float64 // typical lead time for changes
+	failureRate float64 // chance that a deployment day has an incident
+	restoreMins float64 // typical time to restore service
+	improving   bool    // lead time and failures fall over the year
+}
+
+var doraProfiles = map[string]doraProfile{
+	PathAlpha:      {seed: 11, perWorkDay: 3.2, leadHours: 9, failureRate: 0.12, restoreMins: 50, improving: true},
+	PathAlphaTeam1: {seed: 12, perWorkDay: 1.1, leadHours: 30, failureRate: 0.08, restoreMins: 180},
+	PathAlphaSub:   {seed: 13, perWorkDay: 0.35, leadHours: 120, failureRate: 0.15, restoreMins: 600},
+	PathBetaX:      {seed: 14, perWorkDay: 0.08, leadHours: 700, failureRate: 0.6, restoreMins: 2900},
+	PathZeta:       {seed: 15, perWorkDay: 0.9, leadHours: 48, failureRate: 0.1, restoreMins: 240},
+}
+
+// doraFixtureDays is how far back the generated DAILY rows go (12 months + the current one).
+const doraFixtureDays = 420
+
+func setDoraFixture(f *Fake, today time.Time) {
+	for path, p := range doraProfiles {
+		f.SetDora(path, genDoraDays(today, p))
+	}
+	f.SetDoraUnavailable(PathBeta)
+
+	project := func(path, name string, df, lt, ttrs, cfr *float64) gitlab.DoraProject {
+		return gitlab.DoraProject{
+			FullPath: path, Name: name, WebURL: "https://gitlab.example.com/" + path,
+			Metrics: gitlab.DoraMetrics{DeploymentFrequency: df, LeadTimeForChanges: lt, TimeToRestoreService: ttrs, ChangeFailureRate: cfr},
+		}
+	}
+	f.SetDoraProjects(PathAlpha, []gitlab.DoraProject{
+		project(PathAlpha+"/checkout-api", "Checkout API", f64p(1.8), f64p(7*3600), f64p(40*60), f64p(0.04)),
+		project(PathAlpha+"/storefront", "Storefront", f64p(1.2), f64p(11*3600), f64p(75*60), f64p(0.09)),
+		project(PathAlphaTeam1+"/payments", "Payments", f64p(0.9), f64p(26*3600), f64p(2.5*3600), f64p(0.07)),
+		project(PathAlphaSub+"/ledger", "Ledger", f64p(0.3), f64p(5.5*86400), f64p(9*3600), f64p(0.14)),
+		project(PathAlpha+"/design-system", "Design System", f64p(0.05), f64p(9*86400), nil, f64p(0)),
+		project(PathAlpha+"/handbook", "Handbook", nil, nil, nil, nil), // no deployment: no row
+	})
+	f.SetDoraProjects(PathBetaX, []gitlab.DoraProject{
+		project(PathBetaX+"/legacy-portal", "Legacy Portal", f64p(0.07), f64p(26*86400), f64p(2*86400), f64p(0.5)),
+	})
+
+	f.SetIncidents(PathAlpha, alphaIncidents(today))
+	f.SetIncidents(PathAlphaTeam1, nil)
+	f.SetIncidents(PathBetaX, []gitlab.Incident{
+		fixtureIncident(today, PathBetaX+"/legacy-portal", 3101, "Portal login loop after the certificate renewal", "HIGH", -40, 9, 2*24*60),
+		fixtureIncident(today, PathBetaX+"/legacy-portal", 3102, "Nightly export missing rows", "MEDIUM", -12, 14, -1),
+	})
+}
+
+// genDoraDays builds doraFixtureDays deterministic rows ending today, oldest first.
+func genDoraDays(today time.Time, p doraProfile) []gitlab.DoraDay {
+	days := make([]gitlab.DoraDay, 0, doraFixtureDays)
+	for k := doraFixtureDays - 1; k >= 0; k-- {
+		d := today.AddDate(0, 0, -k)
+		age := float64(k) / doraFixtureDays // 1 = a year ago, 0 = today
+		trend := 1.0
+		if p.improving {
+			trend = 0.6 + 0.8*age // a year ago 1.4×, today 0.6×
+		}
+		mean := p.perWorkDay
+		if wd := d.Weekday(); wd == time.Saturday || wd == time.Sunday {
+			mean /= 10
+		}
+		deployments := math.Floor(mean*2*noise(p.seed, k, 1) + noise(p.seed, k, 2))
+		row := gitlab.DoraDay{Date: d.Format("2006-01-02"), DoraMetrics: gitlab.DoraMetrics{DeploymentFrequency: f64p(deployments)}}
+		if deployments > 0 {
+			lead := p.leadHours * 3600 * trend * (0.5 + noise(p.seed, k, 3))
+			row.LeadTimeForChanges = f64p(math.Round(lead))
+			incidents := 0.0
+			if noise(p.seed, k, 4) < p.failureRate*trend {
+				incidents = 1
+			}
+			row.ChangeFailureRate = f64p(incidents / deployments)
+		}
+		// A service is restored on most incident days, now and then on another day (an older incident).
+		if r := noise(p.seed, k, 5); (row.ChangeFailureRate != nil && *row.ChangeFailureRate > 0 && r < 0.85) || r < 0.02 {
+			restore := p.restoreMins * 60 * (0.4 + 1.2*noise(p.seed, k, 6))
+			row.TimeToRestoreService = f64p(math.Round(restore))
+		}
+		days = append(days, row)
+	}
+	return days
+}
+
+// noise is a deterministic value in [0, 1) for (seed, day, salt).
+func noise(seed uint32, k, salt int) float64 {
+	h := seed*2654435761 ^ uint32(k)*40503 ^ uint32(salt)*2246822519
+	h ^= h >> 15
+	h *= 2654435761
+	h ^= h >> 13
+	return float64(h%10000) / 10000
+}
+
+func alphaIncidents(today time.Time) []gitlab.Incident {
+	return []gitlab.Incident{
+		fixtureIncident(today, PathAlpha+"/checkout-api", 2101, "Checkout returns 500 for saved cards", "CRITICAL", -2, 10, -1),
+		fixtureIncident(today, PathAlphaTeam1+"/payments", 2102, "Refund webhook retries flood the queue", "HIGH", -6, 15, 95),
+		fixtureIncident(today, PathAlpha+"/storefront", 2103, "Product images missing on the home page", "MEDIUM", -19, 8, 35),
+		fixtureIncident(today, PathAlpha+"/checkout-api", 2104, "Payment provider timeout not handled", "HIGH", -27, 13, -1),
+		fixtureIncident(today, PathAlpha+"/storefront", 2105, "Search returns stale prices", "LOW", -48, 9, 26*60),
+		fixtureIncident(today, PathAlpha+"/checkout-api", 2106, "Release 4.12 rolled back: cart totals off by one cent", "CRITICAL", -73, 16, 50),
+		fixtureIncident(today, PathAlphaSub+"/ledger", 2107, "Ledger reconciliation job stuck", "UNKNOWN", -121, 7, 7*60),
+		fixtureIncident(today, PathAlpha+"/storefront", 2108, "CDN misconfiguration after the migration", "HIGH", -260, 11, 3*60),
+		// Opened before a 6-month range and still open: read by the `state: opened` pass.
+		fixtureIncident(today, PathAlphaSub+"/ledger", 2109, "Month-end ledger totals drift by a few cents", "LOW", -200, 14, -1),
+	}
+}
+
+// fixtureIncident is an incident created dayOff days from today at hour (UTC), closed after
+// openMins minutes (still open when openMins < 0).
+func fixtureIncident(today time.Time, project string, iid int, title, severity string, dayOff, hour, openMins int) gitlab.Incident {
+	created := today.AddDate(0, 0, dayOff).Add(time.Duration(hour) * time.Hour)
+	in := gitlab.Incident{
+		ID: fmt.Sprintf("gid://gitlab/Issue/%d", 70000+iid), IID: fmt.Sprint(iid), Title: title,
+		WebURL:    fmt.Sprintf("https://gitlab.example.com/%s/-/issues/%d", project, iid),
+		Severity:  severity,
+		CreatedAt: created.Format(time.RFC3339),
+	}
+	if openMins >= 0 {
+		in.ClosedAt = strp(created.Add(time.Duration(openMins) * time.Minute).Format(time.RFC3339))
+	}
+	return in
 }
 
 type iterPlan struct {

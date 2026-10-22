@@ -125,7 +125,7 @@ describe('§3.1 group list — states', () => {
   })
 
   it('SG09 GROUP_TERM and ROOT_GROUP come from /api/config (never hard-coded)', async () => {
-    const config = { groupTerm: 'Train', rootGroup: 'acme/eng' }
+    const config = { groupTerm: 'Train', rootGroup: 'acme/eng', gitlabUrl: '' }
     const { user } = renderApp({ estate: { ...estate, config } })
     expect(await screen.findByRole('heading', { name: S.availableGroups('Train', 3) })).toBeInTheDocument()
     expect(screen.getByText('acme/eng', { selector: 'code' })).toBeInTheDocument()
@@ -135,7 +135,7 @@ describe('§3.1 group list — states', () => {
   })
 
   it('SG10 nothing eligible uses the configured term and root too', async () => {
-    const config = { groupTerm: 'Train', rootGroup: 'acme/eng' }
+    const config = { groupTerm: 'Train', rootGroup: 'acme/eng', gitlabUrl: '' }
     renderApp({ estate: { ...estate, config, groups: [] } })
     expect(await screen.findByRole('heading', { name: S.noGroupHeading('Train') })).toBeInTheDocument()
     const body = S.noGroupBody('Train', 'acme/eng')

@@ -1,6 +1,19 @@
 // Fetch wrappers for the backend HTTP contract (SPEC "Implementation notes"). Errors carry the backend's
 // verbatim message, which every region shows as-is (§13, §14.3).
-import type { ApiError, AppConfig, Blocked, GroupCard, Iteration, IterationReport, SprintBlocked } from './types'
+import type {
+  ApiError,
+  AppConfig,
+  Blocked,
+  Dora,
+  DoraBreakdown,
+  DoraIncidents,
+  DoraMonths,
+  DoraTeams,
+  GroupCard,
+  Iteration,
+  IterationReport,
+  SprintBlocked,
+} from './types'
 
 export async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url)
@@ -42,3 +55,20 @@ export const getBlocked = (refresh: boolean) =>
 
 export const getSprintBlocked = (group: string, iteration: string, refresh: boolean) =>
   getJson<SprintBlocked>(`/api/iterations/blocked${query({ group, iteration, refresh: refreshFlag(refresh) })}`)
+
+// Amendment E: `months` is always sent, also the default 6.
+const doraQuery = (group: string | undefined, months: DoraMonths, refresh: boolean) =>
+  query({ group, months: String(months), refresh: refreshFlag(refresh) })
+
+export const getDora = (group: string, months: DoraMonths, refresh: boolean) =>
+  getJson<Dora>(`/api/dora${doraQuery(group, months, refresh)}`)
+
+export const getDoraBreakdown = (group: string, months: DoraMonths, refresh: boolean) =>
+  getJson<DoraBreakdown>(`/api/dora/breakdown${doraQuery(group, months, refresh)}`)
+
+export const getDoraIncidents = (group: string, months: DoraMonths, refresh: boolean) =>
+  getJson<DoraIncidents>(`/api/dora/incidents${doraQuery(group, months, refresh)}`)
+
+/** The cross-team overview's read (E.8); not used by the UI. */
+export const getDoraTeams = (months: DoraMonths, refresh: boolean) =>
+  getJson<DoraTeams>(`/api/dora/teams${doraQuery(undefined, months, refresh)}`)

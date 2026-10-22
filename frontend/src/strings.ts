@@ -114,4 +114,50 @@ export const S = {
   helpClick: '- Click a point to annotate',
   helpLocal: '- Annotations stored locally',
   currentUser: 'Current User',
+
+  // Amendment E — the team's Performance view (DORA metrics)
+  modeIterations: 'Iterations',
+  modePerformance: 'Performance', // also the breadcrumb's first part
+  doraRangeOption: (months: number) => `${months} months`,
+  doraMetric: {
+    deploymentFrequency: 'Deployment frequency',
+    leadTimeForChanges: 'Lead time for changes',
+    timeToRestoreService: 'Time to restore service',
+    changeFailureRate: 'Change failure rate',
+  },
+  doraLevel: { elite: 'Elite', high: 'High', medium: 'Medium', low: 'Low' },
+  doraNoValue: '—',
+  doraChange: (change: string, last: string, previous: string) => `${change} (${last} vs ${previous})`,
+  doraMonthToDate: 'month to date',
+  doraDeployments: (n: number) => `${n} deployment${n === 1 ? '' : 's'}`,
+  doraIncidentRatio: (incidents: number, deployments: number) =>
+    `${incidents} incident${incidents === 1 ? '' : 's'} / ${deployments} deployment${deployments === 1 ? '' : 's'}`,
+  doraBreadcrumbSeparator: '›',
+  doraWeekly: 'Weekly',
+  doraMonthly: 'Monthly',
+  doraAxisWeek: 'Week',
+  doraAxisMonth: 'Month',
+  doraBreakdown: 'Breakdown',
+  doraSubteams: (term: string) => `Sub-${term}s`,
+  doraProjects: 'Projects',
+  doraLast180: 'Last 180 days',
+  doraIncidents: 'Incidents', // the heading until the read has answered
+  doraIncidentsHeading: (n: number) => `Incidents (${n})`,
+  doraOpened: (date: string) => `Opened ${date}`,
+  doraClosed: (date: string, duration: string) => `Closed ${date} · open ${duration}`,
+  doraStillOpen: 'Still open',
+  doraNoIncident: 'No incident in this period.',
+  doraUnavailable: (term: string) =>
+    `DORA metrics are not available for this ${term} (GitLab Ultimate and the Reporter role are required).`,
+  doraNoDeployment: 'No production deployment in this period.',
+  doraNoProject: 'No project with DORA data in this period.',
+  doraPerDay: (v: string) => `${v}/day`,
+  doraPerWeek: (v: string) => `${v}/week`,
+  doraPerMonth: (v: string) => `${v}/month`,
+  doraMinutes: (v: string) => `${v} min`,
+  doraHours: (v: string) => `${v} h`,
+  doraDays: (v: string) => `${v} d`,
+  doraPercent: (v: string) => `${v} %`,
+  /** English, fixed, never locale-dependent (E.7 labels). */
+  doraMonthNames: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
 } as const

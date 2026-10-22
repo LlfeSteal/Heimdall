@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,14 @@ type Config struct {
 	// BlockedStatuses (BLOCKED_STATUSES, comma-separated): the GitLab statuses of a blocked
 	// issue (Amendment D); nil when unset → the service default ("Blocked").
 	BlockedStatuses []string
+
+	// DoraTiers (DORA_ENVIRONMENT_TIERS, comma-separated, case ignored): the deployment tiers the
+	// DORA metrics count (Amendment E.1), upper-cased and de-duplicated; ["PRODUCTION"] when unset.
+	DoraTiers []string
 }
+
+// DeploymentTiers are GitLab's DeploymentTier values, the accepted DORA_ENVIRONMENT_TIERS.
+var DeploymentTiers = []string{"PRODUCTION", "STAGING", "TESTING", "DEVELOPMENT", "OTHER"}
 
 func Load() (Config, error) {
 	c := Config{
@@ -44,6 +52,9 @@ func Load() (Config, error) {
 		return c, err
 	}
 	if c.ReadTimeout, err = duration("GITLAB_READ_TIMEOUT"); err != nil {
+		return c, err
+	}
+	if c.DoraTiers, err = doraTiers("DORA_ENVIRONMENT_TIERS"); err != nil {
 		return c, err
 	}
 	if c.RootGroup == "" {
@@ -68,6 +79,20 @@ func list(v string) []string {
 		}
 	}
 	return out
+}
+
+// doraTiers reads a list of DeploymentTiers values, case ignored; an unknown one is an error.
+func doraTiers(k string) ([]string, error) {
+	tiers := list(strings.ToUpper(os.Getenv(k)))
+	if len(tiers) == 0 {
+		return []string{"PRODUCTION"}, nil
+	}
+	for _, tier := range tiers {
+		if !slices.Contains(DeploymentTiers, tier) {
+			return nil, fmt.Errorf("%s: unknown deployment tier %q (expected %s)", k, tier, strings.Join(DeploymentTiers, ", "))
+		}
+	}
+	return tiers, nil
 }
 
 func getenv(k, def string) string {

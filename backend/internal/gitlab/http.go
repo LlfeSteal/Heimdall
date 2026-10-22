@@ -45,7 +45,18 @@ import (
 //     client (every read of every group shares the budget);
 //   - 429/502/503/504 are retried, MaxAttempts attempts in total, waiting for
 //     Retry-After (capped at MaxRetryWait) or a jittered backoff;
-//   - `data.group == null` → empty result, nil error.
+//   - DORA reads (Amendment E) pass `startDate` / `endDate` ("YYYY-MM-DD") and
+//     `environmentTiers`: DoraDaily sends one request per DoraChunks chunk
+//     (`interval: "DAILY"`; a single-day chunk [d, d] is requested as d−1 → d
+//     and the extra day dropped), DoraProjects pages through
+//     `dora.projects(includeSubgroups: true)` with each project's
+//     `interval: ALL` metrics; Incidents pages through
+//     `issues(includeSubgroups: true, types: [INCIDENT])` three times: with
+//     `createdAfter`, with `closedAfter` (both RFC 3339), and with
+//     `state: "opened"` (no date) — exactly one of the three variables sent
+//     per request — merged by id;
+//   - `data.group == null` → empty result, nil error (for DoraDaily, like
+//     `dora: null`: available false).
 type HTTPClient struct {
 	baseURL string
 	token   string
@@ -142,6 +153,51 @@ const (
   }
 }`
 
+	// doraDailyQuery reads a group's DAILY DORA rows over one chunk (Amendment E.1).
+	doraDailyQuery = `query($fullPath: ID!, $startDate: Date!, $endDate: Date!, $interval: DoraMetricBucketingInterval!,
+      $environmentTiers: [DeploymentTier!]) {
+  group(fullPath: $fullPath) {
+    dora {
+      metrics(startDate: $startDate, endDate: $endDate, interval: $interval, environmentTiers: $environmentTiers) {
+        date deploymentFrequency leadTimeForChanges timeToRestoreService changeFailureRate
+      }
+    }
+  }
+}`
+
+	// doraProjectsQuery reads the projects of a group and its subgroups, each with
+	// its metrics over the whole period (Amendment E.6).
+	doraProjectsQuery = `query($fullPath: ID!, $after: String, $startDate: Date!, $endDate: Date!, $environmentTiers: [DeploymentTier!]) {
+  group(fullPath: $fullPath) {
+    dora {
+      projects(first: 100, after: $after, startDate: $startDate, endDate: $endDate, includeSubgroups: true) {
+        nodes {
+          fullPath name webUrl
+          dora {
+            metrics(startDate: $startDate, endDate: $endDate, interval: ALL, environmentTiers: $environmentTiers) {
+              deploymentFrequency leadTimeForChanges timeToRestoreService changeFailureRate
+            }
+          }
+        }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`
+
+	// incidentsQuery reads incidents created ($createdAfter) or closed
+	// ($closedAfter) since a time, or still open ($state: opened); each request
+	// sets exactly one of the three filters (Amendment E.6).
+	incidentsQuery = `query($fullPath: ID!, $after: String, $createdAfter: Time, $closedAfter: Time, $state: IssuableState) {
+  group(fullPath: $fullPath) {
+    issues(first: 100, after: $after, includeSubgroups: true, types: [INCIDENT],
+           createdAfter: $createdAfter, closedAfter: $closedAfter, state: $state) {
+      nodes { id iid title webUrl severity createdAt closedAt }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+
 	reportSelection = `report(fullPath: $fullPath) {
       burnupTimeSeries { date scopeCount scopeWeight completedCount completedWeight }
       stats {
@@ -200,6 +256,162 @@ type sprintIssuesGroup struct {
 		} `json:"nodes"`
 		PageInfo pageInfo `json:"pageInfo"`
 	} `json:"workItems"`
+}
+
+type doraDailyGroup struct {
+	Dora *struct {
+		Metrics []DoraDay `json:"metrics"`
+	} `json:"dora"`
+}
+
+type doraProjectsGroup struct {
+	Dora *struct {
+		Projects struct {
+			Nodes []struct {
+				FullPath string `json:"fullPath"`
+				Name     string `json:"name"`
+				WebURL   string `json:"webUrl"`
+				Dora     *struct {
+					Metrics []DoraMetrics `json:"metrics"`
+				} `json:"dora"`
+			} `json:"nodes"`
+			PageInfo pageInfo `json:"pageInfo"`
+		} `json:"projects"`
+	} `json:"dora"`
+}
+
+type incidentsGroup struct {
+	Issues struct {
+		Nodes    []Incident `json:"nodes"`
+		PageInfo pageInfo   `json:"pageInfo"`
+	} `json:"issues"`
+}
+
+// DoraDaily — see Client. The chunks are requested concurrently (the
+// process-wide limiter still applies); the first failure cancels the others.
+func (c *HTTPClient) DoraDaily(ctx context.Context, groupFullPath string, start, end time.Time, tiers []string) ([]DoraDay, bool, error) {
+	chunks := DoraChunks(start, end)
+	rows := make([][]DoraDay, len(chunks))
+	unavailable := make([]bool, len(chunks))
+	g, gctx := errgroup.WithContext(ctx)
+	for i, chunk := range chunks {
+		g.Go(func() error {
+			var err error
+			rows[i], unavailable[i], err = c.doraChunk(gctx, groupFullPath, chunk, tiers)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, false, err
+	}
+	out := []DoraDay{}
+	for i := range chunks {
+		if unavailable[i] {
+			return []DoraDay{}, false, nil
+		}
+		out = append(out, rows[i]...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Date < out[j].Date })
+	// Chunks do not overlap; this only guards against GitLab repeating a date.
+	dedup := out[:0]
+	for _, d := range out {
+		if len(dedup) == 0 || dedup[len(dedup)-1].Date != d.Date {
+			dedup = append(dedup, d)
+		}
+	}
+	return dedup, true, nil
+}
+
+// doraChunk reads the DAILY rows of one chunk, keeping only the chunk's days.
+// unavailable reports `dora: null` or `group: null`.
+func (c *HTTPClient) doraChunk(ctx context.Context, group string, chunk DoraChunk, tiers []string) (rows []DoraDay, unavailable bool, err error) {
+	from := chunk.Start
+	if from.Equal(chunk.End) {
+		from = from.AddDate(0, 0, -1) // GitLab wants the start before the end
+	}
+	first, last := chunk.Start.Format(time.DateOnly), chunk.End.Format(time.DateOnly)
+	vars := map[string]any{
+		"fullPath": group, "startDate": from.Format(time.DateOnly), "endDate": last,
+		"interval": "DAILY", "environmentTiers": tiers,
+	}
+	g, err := queryGroup[doraDailyGroup](ctx, c, doraDailyQuery, vars)
+	if err != nil {
+		return nil, false, err
+	}
+	if g == nil || g.Dora == nil {
+		return nil, true, nil
+	}
+	for _, d := range g.Dora.Metrics {
+		if d.Date >= first && d.Date <= last {
+			rows = append(rows, d)
+		}
+	}
+	return rows, false, nil
+}
+
+// DoraProjects — see Client. A project's metrics are its first (only) ALL row.
+func (c *HTTPClient) DoraProjects(ctx context.Context, groupFullPath string, start, end time.Time, tiers []string) ([]DoraProject, error) {
+	out := []DoraProject{}
+	var after *string
+	for {
+		vars := map[string]any{
+			"fullPath": groupFullPath, "after": after, "startDate": start.Format(time.DateOnly),
+			"endDate": end.Format(time.DateOnly), "environmentTiers": tiers,
+		}
+		g, err := queryGroup[doraProjectsGroup](ctx, c, doraProjectsQuery, vars)
+		if err != nil {
+			return nil, err
+		}
+		if g == nil || g.Dora == nil {
+			return out, nil
+		}
+		for _, n := range g.Dora.Projects.Nodes {
+			p := DoraProject{FullPath: n.FullPath, Name: n.Name, WebURL: n.WebURL}
+			if n.Dora != nil && len(n.Dora.Metrics) > 0 {
+				p.Metrics = n.Dora.Metrics[0]
+			}
+			out = append(out, p)
+		}
+		if after = g.Dora.Projects.PageInfo.next(); after == nil {
+			return out, nil
+		}
+	}
+}
+
+// Incidents — see Client. The passes run one after the other: created since,
+// closed since, still open (whenever opened); on a merge the first copy of an
+// incident is kept.
+func (c *HTTPClient) Incidents(ctx context.Context, groupFullPath string, since time.Time) ([]Incident, error) {
+	sinceText := since.UTC().Format(time.RFC3339)
+	passes := []map[string]any{{"createdAfter": sinceText}, {"closedAfter": sinceText}, {"state": "opened"}}
+	out := []Incident{}
+	seen := map[string]bool{}
+	for _, filter := range passes {
+		var after *string
+		for {
+			vars := map[string]any{"fullPath": groupFullPath, "after": after}
+			for k, v := range filter {
+				vars[k] = v
+			}
+			g, err := queryGroup[incidentsGroup](ctx, c, incidentsQuery, vars)
+			if err != nil {
+				return nil, err
+			}
+			if g == nil {
+				return out, nil
+			}
+			for _, n := range g.Issues.Nodes {
+				if !seen[n.ID] {
+					seen[n.ID] = true
+					out = append(out, n)
+				}
+			}
+			if after = g.Issues.PageInfo.next(); after == nil {
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 // SprintIssues — see Client.

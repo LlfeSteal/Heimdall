@@ -1,7 +1,9 @@
 // Package service composes the GitLab client, the §14.1 freshness cache and
 // the pure packages into the backend operations behind the HTTP API: the
-// three screen reads (Groups, Iterations, Reports) and the Amendment C
-// Predictability overview. It implements api.Service.
+// three screen reads (Groups, Iterations, Reports), the Amendment C
+// Predictability overview, the Amendment D blocked issues and the Amendment E
+// DORA reads (Dora, DoraBreakdown, DoraIncidents, DoraTeams). It implements
+// api.Service.
 //
 // Caching (all through heimdall/internal/cache, one answer per question):
 //
@@ -9,6 +11,13 @@
 //	Iterations(group)       key cache.Key("iterations", group)
 //	Reports(group)          key cache.Key("reports", group)   ← normalised []api.IterationReport
 //	SprintIssues(group, it) key cache.Key("sprint", group, it) ← it "" = the current sprints
+//	DoraDaily(group, range) key cache.Key("dora", group, start, end)       ← {rows, available}
+//	DoraProjects(group, p)  key cache.Key("doraProjects", group, start, end) ← p = the breakdown period
+//	Incidents(group, since) key cache.Key("incidents", group, since)
+//
+// A range (E.2) is a different question from another range of the same group.
+// The breakdown's sub-teams and /api/dora/teams read each team through the
+// SAME cached DoraDaily read as /api/dora.
 //
 // The §4.4 data check reads reports through the SAME cached Reports read that
 // serves /api/reports, so loading the group list warms the chart data and a
@@ -23,7 +32,13 @@
 //   - Predictability(refresh) passes refresh to Groups only: its per-team
 //     reads are the data check's, already forced (or fresh) by then;
 //   - Blocked(refresh) and SprintBlocked(refresh) force the sprint issue reads
-//     only (statuses move faster than the group list).
+//     only (statuses move faster than the group list);
+//   - Dora, DoraBreakdown, DoraIncidents and DoraTeams (refresh) force their
+//     DORA reads only (the breakdown: its projects AND its sub-teams' DAILY
+//     reads), never the group list (E.1).
+//
+// "Today" for the DORA ranges (E.2) is the UTC day of Options.Now, the clock
+// of the caches.
 //
 // Every GitLab read (one cache fetch) runs under its own deadline,
 // Options.ReadTimeout; running out is a failed read and is not remembered.
@@ -59,6 +74,9 @@ type Options struct {
 	// BlockedStatuses are the GitLab statuses of a blocked issue (Amendment D), names compared
 	// ignoring case; empty → DefaultBlockedStatuses.
 	BlockedStatuses []string
+	// DoraTiers are the deployment tiers counted by the DORA reads (Amendment E.1, GitLab
+	// DeploymentTier values); empty → DefaultDoraTiers.
+	DoraTiers []string
 }
 
 // DefaultBlockedStatuses is the status of a blocked issue when none is configured.
@@ -78,10 +96,19 @@ type Service struct {
 	reports     *cache.Cache[[]api.IterationReport]
 	sprints     *cache.Cache[[]gitlab.SprintIssue]
 	blocked     []string
+
+	now          func() time.Time
+	doraTiers    []string
+	dora         *cache.Cache[doraRead]
+	doraProjects *cache.Cache[[]gitlab.DoraProject]
+	incidents    *cache.Cache[[]gitlab.Incident]
 }
 
 // New builds a Service.
 func New(client gitlab.Client, opts Options) *Service {
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
 	return &Service{
 		client:      client,
 		root:        strings.Trim(opts.RootGroup, "/"),
@@ -91,6 +118,12 @@ func New(client gitlab.Client, opts Options) *Service {
 		reports:     cache.New[[]api.IterationReport](opts.TTL, opts.CacheCapacity, opts.Now),
 		sprints:     cache.New[[]gitlab.SprintIssue](opts.TTL, opts.CacheCapacity, opts.Now),
 		blocked:     nonEmpty(opts.BlockedStatuses, DefaultBlockedStatuses),
+
+		now:          opts.Now,
+		doraTiers:    nonEmpty(opts.DoraTiers, DefaultDoraTiers),
+		dora:         cache.New[doraRead](opts.TTL, opts.CacheCapacity, opts.Now),
+		doraProjects: cache.New[[]gitlab.DoraProject](opts.TTL, opts.CacheCapacity, opts.Now),
+		incidents:    cache.New[[]gitlab.Incident](opts.TTL, opts.CacheCapacity, opts.Now),
 	}
 }
 
