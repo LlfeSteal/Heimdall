@@ -72,4 +72,59 @@ test.describe('E-G group list', () => {
     await expect(page.getByRole('heading', { name: 'Available Teams (3)' })).toBeVisible()
     expect(page.url()).toBe(url)
   })
+
+  test('E-G5 long names: the blocked badge stays whole inside its card and tile', async ({ page }) => {
+    const card = 'org/delivery/platformpaymentsreconciliationandsettlementservices'
+    const tile = `${card}/settlement-and-ledger-reconciliation-for-cross-border-card-payments`
+    const blocked = (fullPath: string, name: string) => ({
+      fullPath,
+      name,
+      sprints: ['Sprint 7'],
+      openCount: 4,
+      blocked: [{ iid: '41', title: 'Waiting for the bank sandbox', webUrl: 'https://gitlab.example.com/issues/41', status: 'Blocked' }],
+      error: null,
+    })
+    const cardName = 'PlatformPaymentsReconciliationAndSettlementServicesForEurope'
+    const tileName = 'Settlement and ledger reconciliation for cross-border card payments'
+    await page.route('**/api/groups*', (route) =>
+      route.fulfill({
+        json: [
+          {
+            fullPath: card,
+            name: cardName,
+            segment: 'platformpaymentsreconciliationandsettlementservices',
+            children: [{ fullPath: tile, name: tileName, segment: 'settlement-and-ledger-reconciliation-for-cross-border-card-payments' }],
+          },
+        ],
+      }),
+    )
+    await page.route('**/api/blocked*', (route) =>
+      route.fulfill({
+        json: {
+          statuses: ['Blocked'],
+          teams: [blocked(card, cardName), blocked(tile, tileName)],
+          summary: { blocked: 1, teamsWithBlocked: 2, teamsTotal: 2 },
+        },
+      }),
+    )
+
+    for (const width of [1440, 600]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/')
+      const box = await page.getByTestId('group-card').boundingBox()
+      const badges = page.getByTestId('blocked-badge')
+      await expect(badges).toHaveCount(2)
+      const tileBox = await page.getByTestId('group-tile').boundingBox()
+      for (const b of [...(await badges.all()).map((l) => l.boundingBox()), Promise.resolve(tileBox)]) {
+        const r = (await b)!
+        expect(r.width).toBeGreaterThan(0)
+        expect(r.x).toBeGreaterThanOrEqual(box!.x - 0.5)
+        expect(r.x + r.width).toBeLessThanOrEqual(box!.x + box!.width + 0.5)
+        expect(r.y + r.height).toBeLessThanOrEqual(box!.y + box!.height + 0.5)
+      }
+      await expect(badges.first()).toBeVisible()
+      await expect(badges.last()).toBeVisible()
+      await shot(page, `group-list-long-names-${width}`)
+    }
+  })
 })

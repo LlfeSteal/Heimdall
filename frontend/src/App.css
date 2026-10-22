@@ -235,6 +235,8 @@ button.plain:hover:not(:disabled), button.link-button:hover:not(:disabled) { bac
   border-radius: 0;
   background: none;
   font-weight: 400;
+  width: 100%;
+  min-width: 0;
   text-align: left;
   white-space: normal;
 }
@@ -243,7 +245,7 @@ button.plain:hover:not(:disabled), button.link-button:hover:not(:disabled) { bac
 .group-card-main:focus-visible { outline-offset: -3px; }
 /* The path segment exactly as GitLab spells it (§3.1, A.3.7): no case transform. */
 .category { font-size: 11px; font-weight: 600; color: var(--text-secondary); }
-.group-card .group-name { font-size: 15px; font-weight: 600; }
+.group-card .group-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .group-card .group-path { font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .tiles {
   display: flex;
@@ -252,8 +254,19 @@ button.plain:hover:not(:disabled), button.link-button:hover:not(:disabled) { bac
   padding: 12px 16px;
   border-top: 0.5px solid var(--separator);
 }
-.tile { gap: 6px; }
-.tile-name { font-weight: 500; }
+/* A long name wraps instead of widening the tile past the card (which clips it); the badge stays whole. */
+.tile {
+  gap: 2px 6px;
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 4px 10px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+}
+.tile-name { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 .tile-segment { font-size: 11px; font-weight: 400; color: var(--text-secondary); }
 
 /* ---------- Screen 2: review ---------- */
@@ -537,7 +550,7 @@ button.plain:hover:not(:disabled), button.link-button:hover:not(:disabled) { bac
 .skeleton-rows::after { top: 30px; left: 0; width: 40%; }
 /* Group list: red badge on a card or tile whose current sprint holds blocked issues */
 .blocked-badge {
-  align-self: flex-start; padding: 1px 7px; border-radius: 999px;
+  flex: none; align-self: flex-start; max-width: 100%; padding: 1px 7px; border-radius: 999px;
   background: color-mix(in srgb, var(--late) 14%, transparent); color: var(--poor-text);
   font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
