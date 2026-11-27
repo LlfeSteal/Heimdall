@@ -261,3 +261,71 @@ type DoraTeams struct {
 	Tiers []string   `json:"tiers"`
 	Teams []DoraTeam `json:"teams"`
 }
+
+// DoraPaceWindow is a run of complete ISO weeks (Amendment F) and its deployments per week: per
+// counted team, and for all of them. Both nil without a week or a counted team.
+type DoraPaceWindow struct {
+	Start   *string  `json:"start"`
+	End     *string  `json:"end"`
+	Weeks   int      `json:"weeks"`
+	PerTeam *float64 `json:"perTeam"`
+	Total   *float64 `json:"total"`
+}
+
+// DoraPaceWeek is one complete ISO week: the deployments of the counted teams, and per team.
+type DoraPaceWeek struct {
+	Start       string   `json:"start"`
+	End         string   `json:"end"`
+	Deployments float64  `json:"deployments"`
+	PerTeam     *float64 `json:"perTeam"`
+}
+
+// DoraPaceMetric is one of the other three metrics over the pace's windows (Amendment F.5): the
+// value of Current and of Baseline (seconds, or a FRACTION for the change failure rate; a time to
+// restore of 0 without any restore), their Change (the lead time's relative, in PERCENT; the time
+// to restore's the difference, in SECONDS; the change failure rate's the difference of the rates,
+// in PERCENT) and the Trend of the value
+// ("up" | "down" | "stable"). Values are nil for a window without any; Change and Trend nil
+// without both full windows.
+type DoraPaceMetric struct {
+	Current  *float64 `json:"current"`
+	Baseline *float64 `json:"baseline"`
+	Change   *float64 `json:"change"`
+	Trend    *string  `json:"trend"`
+}
+
+// DoraPaceTeam is one team's pace (deployments per week) and other metrics; Current, Baseline,
+// Change and Trend are nil, and the metrics empty, when it is not counted (no DORA data, or
+// Error: GitLab's message, fail open).
+type DoraPaceTeam struct {
+	FullPath          string         `json:"fullPath"`
+	Name              string         `json:"name"`
+	Available         bool           `json:"available"`
+	Current           *float64       `json:"current"`
+	Baseline          *float64       `json:"baseline"`
+	Change            *float64       `json:"change"` // PERCENT
+	Trend             *string        `json:"trend"`  // "up" | "down" | "stable"
+	LeadTime          DoraPaceMetric `json:"leadTime"`
+	TimeToRestore     DoraPaceMetric `json:"timeToRestore"`
+	ChangeFailureRate DoraPaceMetric `json:"changeFailureRate"`
+	Error             *string        `json:"error"`
+}
+
+// DoraPace is the body of GET /api/dora/pace (Amendment F): the teams' deployments per week over
+// the last complete weeks (Current) against the usual pace (Baseline: the median week before).
+type DoraPace struct {
+	Range    DoraRange      `json:"range"`
+	Tiers    []string       `json:"tiers"`
+	Weeks    []DoraPaceWeek `json:"weeks"` // oldest first, Baseline's then Current's
+	Current  DoraPaceWindow `json:"current"`
+	Baseline DoraPaceWindow `json:"baseline"`
+	Change   *float64       `json:"change"` // PERCENT, Current against Baseline
+	Trend    *string        `json:"trend"`  // "up" | "down" | "stable"
+	// The other three metrics of the counted teams' days together, over the same windows (F.5).
+	LeadTime          DoraPaceMetric `json:"leadTime"`
+	TimeToRestore     DoraPaceMetric `json:"timeToRestore"`
+	ChangeFailureRate DoraPaceMetric `json:"changeFailureRate"`
+	TeamsCounted      int            `json:"teamsCounted"`
+	TeamsTotal        int            `json:"teamsTotal"`
+	Teams             []DoraPaceTeam `json:"teams"`
+}

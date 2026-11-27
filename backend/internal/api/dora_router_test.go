@@ -344,3 +344,39 @@ func TestDoraTeamsRoute_Contract(t *testing.T) {
 		t.Errorf("nothing offered: %s, want teams []", body)
 	}
 }
+
+func TestDoraPaceRoute_Contract(t *testing.T) {
+	h := newDoraHarness(t, mock.Fixture(today), mock.FixtureRoot)
+	m := decode[map[string]any](t, h.getOK(t, "/api/dora/pace"))
+	wantKeys(t, "pace body", m, "range", "tiers", "weeks", "current", "baseline", "change", "trend",
+		"leadTime", "timeToRestore", "changeFailureRate", "teamsCounted", "teamsTotal", "teams")
+	for _, k := range []string{"leadTime", "timeToRestore", "changeFailureRate"} {
+		metric, _ := m[k].(map[string]any)
+		wantKeys(t, k, metric, "current", "baseline", "change", "trend")
+	}
+	if r, _ := m["range"].(map[string]any); r["start"] != "2026-04-01" || r["end"] != "2026-10-01" {
+		t.Errorf("range = %v", m["range"])
+	}
+	for _, w := range []string{"current", "baseline"} {
+		window, _ := m[w].(map[string]any)
+		wantKeys(t, w, window, "start", "end", "weeks", "perTeam", "total")
+	}
+	if weeks, _ := m["weeks"].([]any); len(weeks) != 16 {
+		t.Errorf("weeks = %d, want 16", len(weeks))
+	} else {
+		wantKeys(t, "week", weeks[0].(map[string]any), "start", "end", "deployments", "perTeam")
+	}
+	teams, _ := m["teams"].([]any)
+	if len(teams) != 3 || m["teamsTotal"] != 3.0 || m["teamsCounted"] != 2.0 {
+		t.Errorf("teams = %d, %v of %v; want 3 leaves, 2 counted", len(teams), m["teamsCounted"], m["teamsTotal"])
+	}
+	for _, raw := range teams {
+		wantKeys(t, "team", raw.(map[string]any), "fullPath", "name", "available", "current", "baseline", "change", "trend",
+			"leadTime", "timeToRestore", "changeFailureRate", "error")
+	}
+
+	empty := newDoraHarness(t, mock.NewFake(), "org/empty")
+	if body := empty.getOK(t, "/api/dora/pace"); !strings.Contains(body, `"teams":[]`) || !strings.Contains(body, `"weeks":[]`) {
+		t.Errorf("nothing offered: %s, want teams [] and weeks []", body)
+	}
+}

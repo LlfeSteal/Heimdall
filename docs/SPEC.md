@@ -1518,6 +1518,67 @@ each `{ value: number | null, level: "elite" | "high" | "medium" | "low" | null 
   `available: false`, a summary of null values and `error: null`.
 - `GET /api/config` also returns `gitlabUrl` (the configured `GITLAB_URL`; `""` in mock mode).
 
+## Amendment F — Deployment pace for management (decided 2026-11-27)
+
+Read by Odin's Overview ("Performance" group), not by Heimdall's UI. It answers one question for a manager:
+does a team deploy more or less often than usual?
+
+### F.1 Teams
+
+The **leaf teams**: each card's tiles, and a card without tiles itself (Amendment A order, each path once).
+A card with tiles is never read: GitLab's group DORA includes its subgroups, so its deployments would be counted
+twice. A team whose read fails (its message in `error`) or that has no DORA data (`available: false`) is listed
+but **not counted**; `teamsCounted` of `teamsTotal` says how many are.
+
+### F.2 Windows and figures
+
+The range is E.2's default (6 months, so the reads are shared with the Performance view), cut into E.3's ISO
+weeks; **partial weeks are left out** (the current one holds today). Of the complete weeks, the newest 16 are kept:
+
+- a week's `deployments` sums the counted teams'; its `perTeam` divides it by `teamsCounted`;
+- **current** = the **mean** of the last **4** complete weeks;
+- **baseline** (the usual pace) = the **median** of the **12** complete weeks before them, so that a holiday week
+  at 0 or a big-bang week does not move it;
+- each window gives `perTeam` (the figure shown) and `total` (all counted teams), in deployments per week.
+
+### F.3 Trend
+
+`change = (current − baseline) / baseline × 100` (percent). `trend` is `stable` when |change| ≤ 2 (both ends
+included), otherwise `up` or `down`. **Without history** (a baseline of 0) there is nothing to compare: `change`
+is 0 and `trend` `stable`, whatever the current value. Without 4 current and 12 baseline weeks, `change` and `trend` are null. Each team gets the same figures
+over its own weeks (`current`, `baseline`, `change`, `trend`), for the manager's "who slows down" detail.
+
+### F.4 Route
+
+- `GET /api/dora/pace[?refresh=1]` → `{ range, tiers, weeks: [{ start, end, deployments, perTeam }],
+  current: Window, baseline: Window, change: percent | null, trend: "up" | "down" | "stable" | null,
+  teamsCounted, teamsTotal, teams: [{ fullPath, name, available, current, baseline, change, trend, error }] }`,
+  `Window = { start, end, weeks, perTeam, total }` (dates and numbers null without a week or a counted team);
+  the body and each team also carry `leadTime`, `timeToRestore`, `changeFailureRate`, each
+  `{ current, baseline, change, trend }` (F.5; seconds, or a fraction for the rate; `change` in percent).
+  Lists are `[]`, never null. A group-list error → 502 `{ error }` verbatim.
+
+### F.5 Lead time, time to restore, change failure rate
+
+Over the same two windows (every leaf team has the same weeks), the **counted teams' days together** are
+aggregated as one E.3 bucket per window: the lead time and the time to restore are the **medians** of the daily
+values (days without one are left out), the change failure rate is the window's incidents / deployments. A window
+**without any restore has a time to restore of 0** (nothing to restore); a window without any lead time, or without
+deployment nor incident, has no value. Changes:
+
+- lead time: relative, in percent, as F.3 (`(current − baseline) / baseline × 100`), `stable` within ±2 %;
+- time to restore: the **difference**, in seconds (`current − baseline`: 1 min → 0 is −60 s, a small fall), its
+  `trend` from the relative change as the lead time's (`stable` within ±2 %);
+- change failure rate: the **difference of the rates**, in percent (`(current − baseline) × 100`: 11.4 % → 0 % is
+  −11.4 %), `stable` within ±2.
+
+Without history (no baseline value, or 0) `change` is 0 and `trend` `stable`, as F.3.
+Lower is better for these three:
+Odin colors a fall green, a rise red.
+
+`change` and `trend` (the direction of the value) are null without both full windows or a current value. Each
+counted team gets the same three figures over its own days.
+
 ## Implementation notes (orchestrator decisions, not product behaviour)
 
 - Backend: Go 1.22 + Gin in `backend/` (module `heimdall`). Holds `GITLAB_URL` / `GITLAB_TOKEN`; the browser

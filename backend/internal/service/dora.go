@@ -163,6 +163,86 @@ func (s *Service) DoraTeams(ctx context.Context, months int, refresh bool) (api.
 	}, nil
 }
 
+// DoraPace returns the deployment pace of the teams (Amendment F): the leaf groups (each card's
+// tiles, a card without tiles itself), so that no deployment is counted twice, over the
+// PaceMonths range, from the same cached reads as Dora. A team without DORA data or whose read
+// failed is listed but not counted (fail open). A Groups error is returned verbatim. Teams,
+// Weeks and Tiers are never nil.
+func (s *Service) DoraPace(ctx context.Context, refresh bool) (api.DoraPace, error) {
+	cards, err := s.Groups(ctx, false)
+	if err != nil {
+		return api.DoraPace{}, err
+	}
+	start, end := dora.Range(s.now(), dora.PaceMonths)
+	leaves := leafTeams(cards)
+	teams := make([]api.DoraPaceTeam, len(leaves))
+	weekly := make([][]api.DoraBucket, len(leaves))
+	days := make([][]gitlab.DoraDay, len(leaves))
+	for i, tile := range leaves {
+		teams[i] = api.DoraPaceTeam{FullPath: tile.FullPath, Name: tile.Name}
+	}
+	failOpen(len(teams), func(i int) {
+		team := &teams[i]
+		read, err := s.cachedDora(ctx, team.FullPath, start, end, refresh)
+		if err != nil {
+			team.Error = errorText(err)
+			return
+		}
+		if team.Available = read.available; read.available {
+			weekly[i], days[i] = dora.Weekly(read.days, start, end), read.days
+			team.Current, team.Baseline, team.Change, team.Trend = dora.TeamPace(weekly[i])
+		}
+	}, func(i int, msg string) {
+		teams[i] = api.DoraPaceTeam{FullPath: teams[i].FullPath, Name: teams[i].Name, Error: &msg}
+		weekly[i], days[i] = nil, nil
+	})
+
+	counted := [][]api.DoraBucket{}
+	pooled := []gitlab.DoraDay{}
+	for i, w := range weekly {
+		if w != nil {
+			counted = append(counted, w)
+			pooled = append(pooled, days[i]...)
+		}
+	}
+	pace := dora.Pace(counted)
+	// F.5: the other metrics over the same windows (every team has the same weeks), the
+	// counted teams' days together, then each team's own.
+	pace.LeadTime, pace.TimeToRestore, pace.ChangeFailureRate = dora.PaceMetrics(pooled, pace.Current, pace.Baseline)
+	for i := range teams {
+		if days[i] != nil {
+			teams[i].LeadTime, teams[i].TimeToRestore, teams[i].ChangeFailureRate = dora.PaceMetrics(days[i], pace.Current, pace.Baseline)
+		}
+	}
+	pace.Range = api.DoraRange{Start: start.Format(time.DateOnly), End: end.Format(time.DateOnly)}
+	pace.Tiers = append([]string{}, s.doraTiers...)
+	pace.TeamsTotal = len(teams)
+	pace.Teams = teams
+	return pace, nil
+}
+
+// leafTeams lists the groups whose deployments are counted once (Amendment F): each card's
+// tiles, or the card itself when it has none, in Groups order, each path once.
+func leafTeams(cards []api.GroupCard) []api.GroupTile {
+	teams := []api.GroupTile{}
+	seen := map[string]bool{}
+	add := func(tile api.GroupTile) {
+		if !seen[tile.FullPath] {
+			seen[tile.FullPath] = true
+			teams = append(teams, tile)
+		}
+	}
+	for _, card := range cards {
+		if len(card.Children) == 0 {
+			add(card.GroupTile)
+		}
+		for _, child := range card.Children {
+			add(child)
+		}
+	}
+	return teams
+}
+
 // cachedDora is the single DAILY read of a group over [start, end], shared by every DORA route.
 // The remembered rows are read only.
 func (s *Service) cachedDora(ctx context.Context, group string, start, end time.Time, refresh bool) (doraRead, error) {

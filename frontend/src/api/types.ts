@@ -252,3 +252,64 @@ export interface DoraTeams {
   tiers: string[]
   teams: TeamDora[]
 }
+
+/** Amendment F — a run of complete ISO weeks and its deployments per week; null without a week or a counted team. */
+export interface DoraPaceWindow {
+  start: string | null
+  end: string | null
+  weeks: number
+  perTeam: number | null
+  total: number | null
+}
+
+export interface DoraPaceWeek {
+  start: string
+  end: string
+  deployments: number
+  perTeam: number | null
+}
+
+export type DoraPaceTrend = 'up' | 'down' | 'stable'
+
+/** Amendment F.5 — current and baseline in seconds (a FRACTION for the rate; 0 without any restore); change: the lead
+ * time's relative in PERCENT, the time to restore's the difference in SECONDS, the rate's the difference in PERCENT. */
+export interface DoraPaceMetric {
+  current: number | null
+  baseline: number | null
+  change: number | null
+  /** The direction of the value. */
+  trend: DoraPaceTrend | null
+}
+
+export interface DoraPaceTeam {
+  fullPath: string
+  name: string
+  available: boolean
+  current: number | null
+  baseline: number | null
+  /** PERCENT */
+  change: number | null
+  trend: DoraPaceTrend | null
+  leadTime: DoraPaceMetric
+  timeToRestore: DoraPaceMetric
+  changeFailureRate: DoraPaceMetric
+  error: string | null
+}
+
+/** GET /api/dora/pace (Amendment F, read by Odin) — never read by the UI. */
+export interface DoraPace {
+  range: DoraRange
+  tiers: string[]
+  weeks: DoraPaceWeek[]
+  current: DoraPaceWindow
+  baseline: DoraPaceWindow
+  /** PERCENT, current against baseline */
+  change: number | null
+  trend: DoraPaceTrend | null
+  leadTime: DoraPaceMetric
+  timeToRestore: DoraPaceMetric
+  changeFailureRate: DoraPaceMetric
+  teamsCounted: number
+  teamsTotal: number
+  teams: DoraPaceTeam[]
+}

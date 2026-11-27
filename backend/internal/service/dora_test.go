@@ -465,3 +465,92 @@ func TestDora_FixtureEstate(t *testing.T) {
 		t.Errorf("team-1 must have no incident, got %d, %v", len(none.Incidents), err)
 	}
 }
+
+// Amendment F: the leaf teams (tiles, a card without tiles itself) over the 6-month range, the
+// cards' reads never counted.
+func TestDoraPace(t *testing.T) {
+	s, f, _ := setup(t)
+	f.SetDora(mock.PathAlphaTeam1, doraDays())
+	got, err := s.DoraPace(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Range != (api.DoraRange{Start: "2026-04-01", End: "2026-10-01"}) || !reflect.DeepEqual(got.Tiers, []string{"PRODUCTION"}) {
+		t.Errorf("range %+v tiers %v", got.Range, got.Tiers)
+	}
+	var order []string
+	byPath := map[string]api.DoraPaceTeam{}
+	for _, team := range got.Teams {
+		order = append(order, team.FullPath)
+		byPath[team.FullPath] = team
+	}
+	if want := []string{mock.PathAlphaTeam1, mock.PathBetaX, mock.PathDelta}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("teams = %v, want the leaves %v", order, want)
+	}
+	if got.TeamsTotal != 3 || got.TeamsCounted != 2 {
+		t.Errorf("teams %d of %d, want 2 of 3 (delta fails)", got.TeamsCounted, got.TeamsTotal)
+	}
+	if delta := byPath[mock.PathDelta]; delta.Error == nil || *delta.Error != mock.DeltaError || delta.Available || delta.Current != nil {
+		t.Errorf("delta = %+v, want its error verbatim and no pace", delta)
+	}
+
+	team1, _ := s.Dora(ctx, mock.PathAlphaTeam1, 6, false)
+	betaX, _ := s.Dora(ctx, mock.PathBetaX, 6, false)
+	want := dora.Pace([][]api.DoraBucket{team1.Weekly, betaX.Weekly})
+	if !reflect.DeepEqual(got.Weeks, want.Weeks) || !reflect.DeepEqual(got.Current, want.Current) ||
+		!reflect.DeepEqual(got.Baseline, want.Baseline) || !reflect.DeepEqual(got.Trend, want.Trend) {
+		t.Errorf("pace = %+v, want %+v", got, want)
+	}
+	cur, base, _, trend := dora.TeamPace(team1.Weekly)
+	if one := byPath[mock.PathAlphaTeam1]; !one.Available || !reflect.DeepEqual(one.Current, cur) || !reflect.DeepEqual(one.Baseline, base) || !reflect.DeepEqual(one.Trend, trend) {
+		t.Errorf("team-1 = %+v, want its own pace", one)
+	}
+	if n := f.Calls(mock.MethodDoraDaily, mock.PathAlpha); n != 0 {
+		t.Errorf("DoraDaily(alpha) = %d, want 0: a card with tiles is not read", n)
+	}
+
+	// F.5: the other metrics of both teams' days together, and each team's own.
+	betaXDays, _, err := f.DoraDaily(ctx, mock.PathBetaX, range6Start, rangeEnd, []string{"PRODUCTION"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, restore, cfr := dora.PaceMetrics(append(doraDays(), betaXDays...), got.Current, got.Baseline)
+	if !reflect.DeepEqual(got.LeadTime, lead) || !reflect.DeepEqual(got.TimeToRestore, restore) || !reflect.DeepEqual(got.ChangeFailureRate, cfr) {
+		t.Errorf("metrics = %+v %+v %+v, want %+v %+v %+v", got.LeadTime, got.TimeToRestore, got.ChangeFailureRate, lead, restore, cfr)
+	}
+	teamLead, _, _ := dora.PaceMetrics(doraDays(), got.Current, got.Baseline)
+	if one := byPath[mock.PathAlphaTeam1]; !reflect.DeepEqual(one.LeadTime, teamLead) {
+		t.Errorf("team-1 lead time = %+v, want %+v", one.LeadTime, teamLead)
+	}
+	if delta := byPath[mock.PathDelta]; delta.LeadTime != (api.DoraPaceMetric{}) {
+		t.Errorf("delta lead time = %+v, want empty", delta.LeadTime)
+	}
+
+	// An unavailable leaf is listed, not counted.
+	f.SetDoraUnavailable(mock.PathBetaX)
+	got, err = s.DoraPace(ctx, true)
+	if err != nil || got.TeamsCounted != 1 || byPathOf(got)[mock.PathBetaX].Available || byPathOf(got)[mock.PathBetaX].Error != nil {
+		t.Errorf("beta-x unavailable: %+v, %v; want 1 team counted, beta-x listed without error", got, err)
+	}
+}
+
+func byPathOf(p api.DoraPace) map[string]api.DoraPaceTeam {
+	out := map[string]api.DoraPaceTeam{}
+	for _, team := range p.Teams {
+		out[team.FullPath] = team
+	}
+	return out
+}
+
+func TestDoraPace_GroupsErrorAndEmptyEstate(t *testing.T) {
+	f := mock.NewFake()
+	const msg = "401 Unauthorized"
+	f.SetError(mock.MethodDescendantGroups, "org/delivery", errors.New(msg))
+	if _, err := service.New(f, service.Options{RootGroup: "org/delivery"}).DoraPace(ctx, false); err == nil || err.Error() != msg {
+		t.Errorf("err = %v, want verbatim %q", err, msg)
+	}
+	got, err := service.New(mock.NewFake(), service.Options{RootGroup: "org/empty"}).DoraPace(ctx, false)
+	if err != nil || got.Teams == nil || len(got.Teams) != 0 || got.Weeks == nil || got.Tiers == nil || got.Trend != nil {
+		t.Errorf("empty estate = %#v, %v; want teams [], weeks [] and tiers set", got, err)
+	}
+}
