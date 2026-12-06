@@ -26,6 +26,7 @@ const (
 	MethodDoraDaily        = "DoraDaily"
 	MethodDoraProjects     = "DoraProjects"
 	MethodIncidents        = "Incidents"
+	MethodFlowIssues       = "FlowIssues"
 )
 
 // Fake is an in-memory GitLab. Behaviour mirrors the real GraphQL API:
@@ -39,7 +40,10 @@ const (
 //   - DoraDaily returns the stored rows dated in [start, end], oldest first; a
 //     group never set has no row and available false (`group: null`);
 //   - DoraProjects returns the stored list; Incidents the stored incidents
-//     created or closed at or after since, or still open, stored order.
+//     created or closed at or after since, or still open, stored order;
+//   - FlowIssues returns the stored flow items matching the filter (a label,
+//     ignoring case, or Incident) created or closed at or after since, stored
+//     order.
 //
 // Every call is counted per (method, path) BEFORE any delay/gate, so a call
 // that is blocked is already visible in Calls.
@@ -51,9 +55,12 @@ type Fake struct {
 	dora        map[string]doraData
 	projects    map[string][]gitlab.DoraProject
 	incidents   map[string][]gitlab.Incident
-	doraCalls   map[string]doraCall  // key method+"\x00"+path: the last DoraDaily / DoraProjects call
-	since       map[string]time.Time // path → the last Incidents call's since
-	errs        map[string]error     // key method+"\x00"+path; method "" = any
+	flow        map[string][]FlowItem
+	flowCalls   map[string][]gitlab.FlowFilter // path → every FlowIssues filter, in call order
+	flowSince   map[string]time.Time           // path → the last FlowIssues call's since
+	doraCalls   map[string]doraCall            // key method+"\x00"+path: the last DoraDaily / DoraProjects call
+	since       map[string]time.Time           // path → the last Incidents call's since
+	errs        map[string]error               // key method+"\x00"+path; method "" = any
 	delay       time.Duration
 	gate        chan struct{}
 	calls       map[string]int
@@ -70,6 +77,9 @@ func NewFake() *Fake {
 		dora:        map[string]doraData{},
 		projects:    map[string][]gitlab.DoraProject{},
 		incidents:   map[string][]gitlab.Incident{},
+		flow:        map[string][]FlowItem{},
+		flowCalls:   map[string][]gitlab.FlowFilter{},
+		flowSince:   map[string]time.Time{},
 		doraCalls:   map[string]doraCall{},
 		since:       map[string]time.Time{},
 		errs:        map[string]error{},
@@ -138,6 +148,35 @@ func (f *Fake) SetIncidents(group string, is []gitlab.Incident) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.incidents[pathKey(group)] = append([]gitlab.Incident{}, is...)
+}
+
+// FlowItem is a stored issue of the flow reads (Amendment G): its labels and whether it is of the
+// type INCIDENT decide which FlowIssues filters return it.
+type FlowItem struct {
+	gitlab.FlowIssue
+	Labels   []string
+	Incident bool
+}
+
+// SetFlowIssues sets the issues the group's FlowIssues reads (its subgroups' included) filter.
+func (f *Fake) SetFlowIssues(group string, items []FlowItem) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.flow[pathKey(group)] = append([]FlowItem{}, items...)
+}
+
+// FlowFilters returns the filters of every FlowIssues call for group, in call order.
+func (f *Fake) FlowFilters(group string) []gitlab.FlowFilter {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]gitlab.FlowFilter{}, f.flowCalls[pathKey(group)]...)
+}
+
+// LastFlowSince returns the since of the last FlowIssues call for group.
+func (f *Fake) LastFlowSince(group string) time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.flowSince[pathKey(group)]
 }
 
 // LastDoraRange returns the arguments of the last DoraDaily or DoraProjects (method) call for
@@ -376,6 +415,35 @@ func (f *Fake) Incidents(ctx context.Context, group string, since time.Time) ([]
 	for _, in := range f.incidents[pathKey(group)] {
 		if in.ClosedAt == nil || notBefore(in.CreatedAt, since) || notBefore(*in.ClosedAt, since) {
 			out = append(out, in)
+		}
+	}
+	return out, nil
+}
+
+// FlowIssues implements gitlab.Client.
+func (f *Fake) FlowIssues(ctx context.Context, group string, filter gitlab.FlowFilter, since time.Time) ([]gitlab.FlowIssue, error) {
+	f.mu.Lock()
+	f.flowSince[pathKey(group)] = since
+	f.flowCalls[pathKey(group)] = append(f.flowCalls[pathKey(group)], filter)
+	f.mu.Unlock()
+	leave, err := f.enter(ctx, MethodFlowIssues, group)
+	defer leave()
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []gitlab.FlowIssue{}
+	for _, it := range f.flow[pathKey(group)] {
+		matches := it.Incident
+		if !filter.Incidents {
+			matches = false
+			for _, l := range it.Labels {
+				matches = matches || strings.EqualFold(l, filter.Label)
+			}
+		}
+		if matches && (notBefore(it.CreatedAt, since) || (it.ClosedAt != nil && notBefore(*it.ClosedAt, since))) {
+			out = append(out, it.FlowIssue)
 		}
 	}
 	return out, nil

@@ -380,3 +380,58 @@ func TestDoraPaceRoute_Contract(t *testing.T) {
 		t.Errorf("nothing offered: %s, want teams [] and weeks []", body)
 	}
 }
+
+func TestFlowRoute_Contract(t *testing.T) {
+	h := newDoraHarness(t, mock.Fixture(today), mock.FixtureRoot)
+	m := decode[map[string]any](t, h.getOK(t, "/api/flow"))
+	wantKeys(t, "flow body", m, "range", "labels", "weeks", "current", "baseline", "features", "defects", "teams")
+	if r, _ := m["range"].(map[string]any); r["start"] != "2026-06-08" || r["end"] != "2026-09-27" {
+		t.Errorf("range = %v", m["range"])
+	}
+	labels, _ := m["labels"].(map[string]any)
+	wantKeys(t, "labels", labels, "features", "defects")
+	for _, w := range []string{"current", "baseline"} {
+		window, _ := m[w].(map[string]any)
+		wantKeys(t, w, window, "start", "end", "weeks")
+	}
+	for _, kind := range []string{"features", "defects"} {
+		figures, _ := m[kind].(map[string]any)
+		wantKeys(t, kind, figures, "opened", "closed")
+		for _, dir := range []string{"opened", "closed"} {
+			metric, _ := figures[dir].(map[string]any)
+			wantKeys(t, kind+"."+dir, metric, "current", "baseline", "change", "trend")
+		}
+	}
+	if weeks, _ := m["weeks"].([]any); len(weeks) != 16 {
+		t.Errorf("weeks = %d, want 16", len(weeks))
+	} else {
+		week := weeks[0].(map[string]any)
+		wantKeys(t, "week", week, "start", "end", "features", "defects")
+		wantKeys(t, "week.features", week["features"].(map[string]any), "opened", "closed")
+	}
+	teams, _ := m["teams"].([]any)
+	if len(teams) != 5 {
+		t.Errorf("teams = %d, want the 5 offered groups", len(teams))
+	}
+	for _, raw := range teams {
+		wantKeys(t, "team", raw.(map[string]any), "fullPath", "name", "features", "defects")
+	}
+
+	empty := newDoraHarness(t, mock.NewFake(), "org/empty")
+	if body := empty.getOK(t, "/api/flow"); !strings.Contains(body, `"teams":[]`) {
+		t.Errorf("nothing offered: %s, want teams []", body)
+	}
+
+	f := mock.Fixture(today)
+	f.SetError(mock.MethodFlowIssues, mock.FixtureRoot, errors.New("GitLab is down"))
+	failing := newDoraHarness(t, f, mock.FixtureRoot)
+	resp, err := http.Get(failing.srv.URL + "/api/flow?refresh=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body api.ErrorBody
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusBadGateway || body.Error != "GitLab is down" {
+		t.Errorf("failed read = %d %+v %v, want 502 with the message verbatim", resp.StatusCode, body, err)
+	}
+}

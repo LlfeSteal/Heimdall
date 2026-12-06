@@ -181,3 +181,14 @@ func mean(values []float64) *float64 {
 	m := sum / float64(len(values))
 	return &m
 }
+
+// Mean, Median and Trend are F.2's window aggregates and F.3's comparison, shared with the flow of
+// Amendment G.
+func Mean(values []float64) *float64 { return mean(values) }
+
+// Median — see Mean.
+func Median(values []float64) *float64 { return median(values) }
+
+// Trend — see Mean: the change of current against baseline in percent and its trend, "stable"
+// within PaceStableBand; 0 %, stable, without history (a baseline of 0).
+func Trend(current, baseline float64) (*float64, *string) { return paceTrend(current, baseline) }

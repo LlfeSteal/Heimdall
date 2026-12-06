@@ -27,6 +27,7 @@ type Service interface {
 	DoraIncidents(ctx context.Context, group string, months int, refresh bool) (DoraIncidents, error)
 	DoraTeams(ctx context.Context, months int, refresh bool) (DoraTeams, error)
 	DoraPace(ctx context.Context, refresh bool) (DoraPace, error)
+	Flow(ctx context.Context, refresh bool) (Flow, error)
 }
 
 // NewRouter builds the Gin engine for the HTTP contract (SPEC "Implementation
@@ -45,6 +46,7 @@ type Service interface {
 //	GET /api/dora/incidents?group=<fullPath>[&months=][&refresh=1] → 200 DoraIncidents (Amendment E.6)
 //	GET /api/dora/teams[?months=][&refresh=1]                       → 200 DoraTeams     (Amendment E.8)
 //	GET /api/dora/pace[?refresh=1]                                  → 200 DoraPace      (Amendment F)
+//	GET /api/flow[?refresh=1]                                       → 200 Flow          (Amendment G)
 //
 // refresh is on iff the query value is exactly "1". months is exactly "3", "6" or "12";
 // missing or empty → defaultDoraMonths (E.2).
@@ -156,6 +158,10 @@ func NewRouter(cfg AppConfig, svc Service) *gin.Engine {
 	g.GET("/dora/pace", func(c *gin.Context) {
 		pace, err := svc.DoraPace(c.Request.Context(), refreshRequested(c))
 		respondOne(c, pace, err)
+	})
+	g.GET("/flow", func(c *gin.Context) {
+		flow, err := svc.Flow(c.Request.Context(), refreshRequested(c))
+		respondOne(c, flow, err)
 	})
 	return r
 }

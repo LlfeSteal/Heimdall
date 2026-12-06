@@ -21,6 +21,10 @@ config:
   # DORA_ENVIRONMENT_TIERS: deployment tiers counted by the DORA metrics (Amendment E), comma-separated
   # among PRODUCTION, STAGING, TESTING, DEVELOPMENT, OTHER. Empty → PRODUCTION.
   doraEnvironmentTiers: ""
+  # FLOW_FEATURE_LABELS / FLOW_DEFECT_LABELS: labels of a feature and of a defect in the flow read by
+  # Odin (Amendment G), comma-separated. Empty → type::feature; type::bug,type::incident.
+  flowFeatureLabels: ""
+  flowDefectLabels: ""
   # GITLAB_MOCK=1: serve built-in fixture data instead of calling GitLab (no url/token needed).
   mock: false
   # GITLAB_MAX_CONCURRENCY: GitLab requests in flight. Empty → backend default (12).

@@ -25,6 +25,8 @@ The backend is configured through environment variables. For `docker compose`, c
 | `GROUP_TERM` | `Team` | Noun used for groups in the UI (singular; the UI appends "s") |
 | `BLOCKED_STATUSES` | `Blocked` | GitLab statuses (Status widget) of a blocked issue, comma-separated, case ignored |
 | `DORA_ENVIRONMENT_TIERS` | `PRODUCTION` | Deployment tiers counted by the DORA metrics of the Performance view, comma-separated, case ignored: `PRODUCTION`, `STAGING`, `TESTING`, `DEVELOPMENT`, `OTHER` (an unknown tier stops the backend at start-up) |
+| `FLOW_FEATURE_LABELS` | `type::feature` | Labels of a feature in the flow of features and defects read by Odin, comma-separated |
+| `FLOW_DEFECT_LABELS` | `type::bug,type::incident` | Labels of a defect (bug) in that flow, comma-separated; incidents (the GitLab issue type) are always defects |
 | `GITLAB_MOCK` | `0` | `1` serves built-in fixture data (dates relative to today, UTC) instead of calling GitLab |
 | `PORT` | `8080` | API listen port (backend only) |
 | `STATIC_DIR` | | Optional: directory of a built SPA for the backend to serve itself (not used by compose) |

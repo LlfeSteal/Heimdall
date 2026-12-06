@@ -47,3 +47,17 @@ func TestLoad_BlockedStatuses(t *testing.T) {
 		t.Errorf("BLOCKED_STATUSES → %v", cfg.BlockedStatuses)
 	}
 }
+
+func TestLoad_FlowLabels(t *testing.T) {
+	t.Setenv("ROOT_GROUP", "org/delivery")
+	t.Setenv("GITLAB_MOCK", "1")
+	if cfg, err := Load(); err != nil || cfg.FlowFeatureLabels != nil || cfg.FlowDefectLabels != nil {
+		t.Fatalf("unset → nil (service defaults), got %+v, %v", cfg, err)
+	}
+	t.Setenv("FLOW_FEATURE_LABELS", " type::feature , Type::Feature,kind::story")
+	t.Setenv("FLOW_DEFECT_LABELS", "type::bug,,")
+	cfg, err := Load()
+	if err != nil || !reflect.DeepEqual(cfg.FlowFeatureLabels, []string{"type::feature", "kind::story"}) || !reflect.DeepEqual(cfg.FlowDefectLabels, []string{"type::bug"}) {
+		t.Errorf("labels = %v %v, %v", cfg.FlowFeatureLabels, cfg.FlowDefectLabels, err)
+	}
+}

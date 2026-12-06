@@ -18,6 +18,10 @@ services:
       BLOCKED_STATUSES: ${BLOCKED_STATUSES:-}
       # Deployment tiers counted by the DORA metrics (Amendment E), comma-separated. Empty: PRODUCTION.
       DORA_ENVIRONMENT_TIERS: ${DORA_ENVIRONMENT_TIERS:-}
+      # Labels of a feature and of a defect in the flow (Amendment G), comma-separated.
+      # Empty: type::feature; type::bug,type::incident. Incidents are always defects.
+      FLOW_FEATURE_LABELS: ${FLOW_FEATURE_LABELS:-}
+      FLOW_DEFECT_LABELS: ${FLOW_DEFECT_LABELS:-}
       GIN_MODE: release
     expose:
       - "8080"

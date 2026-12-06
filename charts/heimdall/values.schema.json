@@ -15,6 +15,8 @@
           "pattern": "^[A-Za-z, ]*$",
           "description": "DORA_ENVIRONMENT_TIERS: comma-separated PRODUCTION, STAGING, TESTING, DEVELOPMENT, OTHER (case ignored)"
         },
+        "flowFeatureLabels": { "type": "string", "description": "FLOW_FEATURE_LABELS: comma-separated labels of a feature" },
+        "flowDefectLabels": { "type": "string", "description": "FLOW_DEFECT_LABELS: comma-separated labels of a defect" },
         "mock": { "type": "boolean" },
         "maxConcurrency": { "type": ["integer", "string"], "pattern": "^([1-9][0-9]*)?$", "minimum": 1 },
         "readTimeout": { "type": ["integer", "string"] },

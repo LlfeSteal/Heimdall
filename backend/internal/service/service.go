@@ -2,8 +2,8 @@
 // the pure packages into the backend operations behind the HTTP API: the
 // three screen reads (Groups, Iterations, Reports), the Amendment C
 // Predictability overview, the Amendment D blocked issues and the Amendment E
-// DORA reads (Dora, DoraBreakdown, DoraIncidents, DoraTeams). It implements
-// api.Service.
+// DORA reads (Dora, DoraBreakdown, DoraIncidents, DoraTeams), the Amendment F
+// pace (DoraPace) and the Amendment G flow (Flow). It implements api.Service.
 //
 // Caching (all through heimdall/internal/cache, one answer per question):
 //
@@ -14,6 +14,7 @@
 //	DoraDaily(group, range) key cache.Key("dora", group, start, end)       ← {rows, available}
 //	DoraProjects(group, p)  key cache.Key("doraProjects", group, start, end) ← p = the breakdown period
 //	Incidents(group, since) key cache.Key("incidents", group, since)
+//	FlowIssues(root, since) key cache.Key("flow", root, since)  ← every label's and the incidents' reads, classified
 //
 // A range (E.2) is a different question from another range of the same group.
 // The breakdown's sub-teams and /api/dora/teams read each team through the
@@ -35,7 +36,8 @@
 //     only (statuses move faster than the group list);
 //   - Dora, DoraBreakdown, DoraIncidents and DoraTeams (refresh) force their
 //     DORA reads only (the breakdown: its projects AND its sub-teams' DAILY
-//     reads), never the group list (E.1).
+//     reads), never the group list (E.1);
+//   - Flow(refresh) forces its issue reads only, never the group list (G.3).
 //
 // "Today" for the DORA ranges (E.2) is the UTC day of Options.Now, the clock
 // of the caches.
@@ -57,6 +59,7 @@ import (
 
 	"heimdall/internal/api"
 	"heimdall/internal/cache"
+	"heimdall/internal/flow"
 	"heimdall/internal/gitlab"
 	"heimdall/internal/groups"
 	"heimdall/internal/iterations"
@@ -77,10 +80,21 @@ type Options struct {
 	// DoraTiers are the deployment tiers counted by the DORA reads (Amendment E.1, GitLab
 	// DeploymentTier values); empty → DefaultDoraTiers.
 	DoraTiers []string
+	// FlowFeatureLabels and FlowDefectLabels are the labels of a feature and of a defect
+	// (Amendment G.1, an issue of the type INCIDENT is always a defect); empty →
+	// DefaultFlowFeatureLabels, DefaultFlowDefectLabels.
+	FlowFeatureLabels []string
+	FlowDefectLabels  []string
 }
 
 // DefaultBlockedStatuses is the status of a blocked issue when none is configured.
 var DefaultBlockedStatuses = []string{"Blocked"}
+
+// The labels of a feature and of a defect when none are configured (Amendment G.1).
+var (
+	DefaultFlowFeatureLabels = []string{"type::feature"}
+	DefaultFlowDefectLabels  = []string{"type::bug", "type::incident"}
+)
 
 // DefaultReadTimeout bounds one logical GitLab read (e.g. a group's ~50
 // report requests), so a struggling GitLab cannot hold it open indefinitely.
@@ -102,6 +116,10 @@ type Service struct {
 	dora         *cache.Cache[doraRead]
 	doraProjects *cache.Cache[[]gitlab.DoraProject]
 	incidents    *cache.Cache[[]gitlab.Incident]
+
+	featureLabels []string
+	defectLabels  []string
+	flow          *cache.Cache[[]flow.Item]
 }
 
 // New builds a Service.
@@ -124,6 +142,10 @@ func New(client gitlab.Client, opts Options) *Service {
 		dora:         cache.New[doraRead](opts.TTL, opts.CacheCapacity, opts.Now),
 		doraProjects: cache.New[[]gitlab.DoraProject](opts.TTL, opts.CacheCapacity, opts.Now),
 		incidents:    cache.New[[]gitlab.Incident](opts.TTL, opts.CacheCapacity, opts.Now),
+
+		featureLabels: nonEmpty(opts.FlowFeatureLabels, DefaultFlowFeatureLabels),
+		defectLabels:  nonEmpty(opts.FlowDefectLabels, DefaultFlowDefectLabels),
+		flow:          cache.New[[]flow.Item](opts.TTL, opts.CacheCapacity, opts.Now),
 	}
 }
 

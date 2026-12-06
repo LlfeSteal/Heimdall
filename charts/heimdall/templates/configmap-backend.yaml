@@ -14,6 +14,12 @@ data:
   {{- with .Values.config.doraEnvironmentTiers }}
   DORA_ENVIRONMENT_TIERS: {{ . | quote }}
   {{- end }}
+  {{- with .Values.config.flowFeatureLabels }}
+  FLOW_FEATURE_LABELS: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.config.flowDefectLabels }}
+  FLOW_DEFECT_LABELS: {{ . | quote }}
+  {{- end }}
   GITLAB_MOCK: {{ ternary "1" "0" (.Values.config.mock | default false) | quote }}
   GIN_MODE: {{ .Values.config.ginMode | quote }}
   PORT: {{ .Values.backend.containerPort | quote }}

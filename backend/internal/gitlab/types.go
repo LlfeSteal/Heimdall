@@ -156,6 +156,24 @@ type Incident struct {
 	ClosedAt  *string `json:"closedAt"`
 }
 
+// FlowIssue is a node of a flow read (Amendment G): Reference is GitLab's
+// `reference(full: true)` ("org/team/project#12"), the times GitLab's ISO 8601
+// strings verbatim, ClosedAt nil while the issue is open.
+type FlowIssue struct {
+	ID        string  `json:"id"`
+	Reference string  `json:"reference"`
+	CreatedAt string  `json:"createdAt"`
+	ClosedAt  *string `json:"closedAt"`
+}
+
+// FlowFilter selects the issues of one flow read (Amendment G.3): those carrying
+// Label (issues and incidents), or, when Incidents is set, every issue of the
+// type INCIDENT (Label ignored).
+type FlowFilter struct {
+	Label     string
+	Incidents bool
+}
+
 // DoraChunk is the calendar days [Start, End] (UTC midnights, both included)
 // covered by one DORA metrics request.
 type DoraChunk struct{ Start, End time.Time }
@@ -226,4 +244,10 @@ type Client interface {
 	// (Amendment E.6): three filtered reads, all pages, merged by ID (first seen
 	// kept). A missing group → empty slice, nil error.
 	Incidents(ctx context.Context, groupFullPath string, since time.Time) ([]Incident, error)
+
+	// FlowIssues returns the issues of the group and its subgroups matching
+	// filter that were created OR closed at or after since (Amendment G.3): two
+	// filtered reads, all pages, merged by ID (first seen kept). A missing group
+	// → empty slice, nil error.
+	FlowIssues(ctx context.Context, groupFullPath string, filter FlowFilter, since time.Time) ([]FlowIssue, error)
 }

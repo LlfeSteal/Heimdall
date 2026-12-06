@@ -35,7 +35,7 @@ func main() {
 
 	svc := service.New(newClient(cfg), service.Options{
 		RootGroup: cfg.RootGroup, ReadTimeout: cfg.ReadTimeout, BlockedStatuses: cfg.BlockedStatuses,
-		DoraTiers: cfg.DoraTiers,
+		DoraTiers: cfg.DoraTiers, FlowFeatureLabels: cfg.FlowFeatureLabels, FlowDefectLabels: cfg.FlowDefectLabels,
 	})
 	router := api.NewRouter(api.AppConfig{GroupTerm: cfg.GroupTerm, RootGroup: cfg.RootGroup, GitLabURL: gitlabURL(cfg)}, svc)
 	router.NoRoute(fallback(cfg.StaticDir))
@@ -80,6 +80,12 @@ func logStartup(cfg config.Config) {
 		log.Printf("heimdall: blocked issues have the status %s", strings.Join(cfg.BlockedStatuses, " or "))
 	}
 	log.Printf("heimdall: DORA metrics count the %s deployment tiers", strings.Join(cfg.DoraTiers, ", "))
+	if len(cfg.FlowFeatureLabels) > 0 {
+		log.Printf("heimdall: the flow's features carry the label %s", strings.Join(cfg.FlowFeatureLabels, " or "))
+	}
+	if len(cfg.FlowDefectLabels) > 0 {
+		log.Printf("heimdall: the flow's defects are incidents or carry the label %s", strings.Join(cfg.FlowDefectLabels, " or "))
+	}
 	if cfg.StaticDir != "" {
 		log.Printf("heimdall: serving SPA from %s", cfg.StaticDir)
 	}

@@ -13,6 +13,8 @@ Go 1.22 + Gin. Holds the GitLab token, reads GitLab over GraphQL only, caches an
 | `GROUP_TERM` | `Team` | Noun used for groups in the UI (singular; the UI appends "s") |
 | `BLOCKED_STATUSES` | `Blocked` | GitLab statuses (Status widget) of a blocked issue, comma-separated, case ignored |
 | `DORA_ENVIRONMENT_TIERS` | `PRODUCTION` | Deployment tiers counted by the DORA reads, comma-separated, case ignored, among `PRODUCTION`, `STAGING`, `TESTING`, `DEVELOPMENT`, `OTHER`; an unknown tier fails at start-up |
+| `FLOW_FEATURE_LABELS` | `type::feature` | Labels of a feature in the flow read by Odin (Amendment G), comma-separated |
+| `FLOW_DEFECT_LABELS` | `type::bug,type::incident` | Labels of a defect (bug) in the flow, comma-separated; an issue of the type Incident is always a defect, and an issue carrying both kinds of label too |
 | `PORT` | `8080` | Listen port |
 | `GITLAB_MOCK` | | `1` serves built-in fixture data (dates relative to today, UTC) instead of GitLab |
 | `STATIC_DIR` | | Directory of the built SPA; non-`/api` paths are served from it, falling back to `index.html` |
@@ -73,6 +75,8 @@ address…`. Set `GITLAB_URL` to that target's base URL.
 | `/api/dora/breakdown` | ⌈projects / 100⌉ + one `/api/dora` read per sub-team (shared) + the group list (cached) |
 | `/api/dora/incidents` | ⌈created / 100⌉ + ⌈closed / 100⌉ + ⌈open / 100⌉, at least 3 |
 | `/api/dora/teams` | the group list (cached) + one `/api/dora` read per offered group |
+| `/api/dora/pace` | the group list (cached) + one `/api/dora` read (6 months, shared) per leaf team |
+| `/api/flow` | the group list (cached) + for each label and for the incidents: ⌈created / 100⌉ + ⌈closed / 100⌉, at least 2 (8 with the default labels) |
 
 E.g. 40 teams × 50 iterations ≈ 2,040 requests on a cold or refreshed group list, at most
 `GITLAB_MAX_CONCURRENCY` at a time, which is close to GitLab.com's authenticated rate limit of
@@ -114,5 +118,7 @@ go vet ./... && go test -race ./... && go build ./...
 | `GET /api/dora/breakdown?group=[&months=][&refresh=1]` | `{ period, subteams, projects }` (SPEC Amendment E.6) |
 | `GET /api/dora/incidents?group=[&months=][&refresh=1]` | `{ incidents }`, newest first (SPEC Amendment E.6) |
 | `GET /api/dora/teams[?months=][&refresh=1]` | `{ range, tiers, teams }`: every offered group's DORA summary (SPEC Amendment E.8) |
+| `GET /api/dora/pace[?refresh=1]` | the leaf teams' deployments per week, the last 4 complete weeks against the median of the 12 before, and the other three metrics over the same windows (SPEC Amendment F; read by Odin) |
+| `GET /api/flow[?refresh=1]` | `{ range, labels, weeks, current, baseline, features, defects, teams }`: the root group's features and defects opened and closed per week, the last 4 complete weeks against the median of the 12 before (SPEC Amendment G; read by Odin) |
 
 Errors: `400` for a missing `group` (or `iteration`) or a `months` other than `3`, `6`, `12`, `502` when GitLab fails; body `{"error":"<GitLab's message verbatim>"}`.

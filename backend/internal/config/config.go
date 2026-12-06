@@ -30,6 +30,12 @@ type Config struct {
 	// DoraTiers (DORA_ENVIRONMENT_TIERS, comma-separated, case ignored): the deployment tiers the
 	// DORA metrics count (Amendment E.1), upper-cased and de-duplicated; ["PRODUCTION"] when unset.
 	DoraTiers []string
+
+	// FlowFeatureLabels (FLOW_FEATURE_LABELS) and FlowDefectLabels (FLOW_DEFECT_LABELS),
+	// comma-separated: the labels of a feature and of a defect in the flow (Amendment G.1); nil
+	// when unset → the service defaults (type::feature; type::bug, type::incident).
+	FlowFeatureLabels []string
+	FlowDefectLabels  []string
 }
 
 // DeploymentTiers are GitLab's DeploymentTier values, the accepted DORA_ENVIRONMENT_TIERS.
@@ -46,6 +52,9 @@ func Load() (Config, error) {
 		StaticDir:   os.Getenv("STATIC_DIR"),
 
 		BlockedStatuses: list(os.Getenv("BLOCKED_STATUSES")),
+
+		FlowFeatureLabels: list(os.Getenv("FLOW_FEATURE_LABELS")),
+		FlowDefectLabels:  list(os.Getenv("FLOW_DEFECT_LABELS")),
 	}
 	var err error
 	if c.MaxConcurrency, err = positiveInt("GITLAB_MAX_CONCURRENCY"); err != nil {

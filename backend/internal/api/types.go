@@ -329,3 +329,69 @@ type DoraPace struct {
 	TeamsTotal        int            `json:"teamsTotal"`
 	Teams             []DoraPaceTeam `json:"teams"`
 }
+
+// FlowCount is a week's issues of one kind (Amendment G): opened (created) and closed in it.
+type FlowCount struct {
+	Opened int `json:"opened"`
+	Closed int `json:"closed"`
+}
+
+// FlowWeek is one complete ISO week of the flow.
+type FlowWeek struct {
+	Start    string    `json:"start"`
+	End      string    `json:"end"`
+	Features FlowCount `json:"features"`
+	Defects  FlowCount `json:"defects"`
+}
+
+// FlowWindow is a run of complete ISO weeks of the flow (G.2): its first and last days.
+type FlowWindow struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+	Weeks int    `json:"weeks"`
+}
+
+// FlowMetric is issues per week over the windows (G.2): Current (the mean of its weeks), Baseline
+// (the median of its weeks), Change (PERCENT) and Trend ("up" | "down" | "stable") of Current
+// against Baseline, as Amendment F.3.
+type FlowMetric struct {
+	Current  float64 `json:"current"`
+	Baseline float64 `json:"baseline"`
+	Change   float64 `json:"change"`
+	Trend    string  `json:"trend"`
+}
+
+// FlowFigures are one kind's opened and closed issues per week.
+type FlowFigures struct {
+	Opened FlowMetric `json:"opened"`
+	Closed FlowMetric `json:"closed"`
+}
+
+// FlowTeam is one offered group's share of the flow (G.4): the issues of the projects it holds
+// that no deeper offered group holds.
+type FlowTeam struct {
+	FullPath string      `json:"fullPath"`
+	Name     string      `json:"name"`
+	Features FlowFigures `json:"features"`
+	Defects  FlowFigures `json:"defects"`
+}
+
+// FlowLabels are the labels counted (G.1): a defect's also include the type INCIDENT.
+type FlowLabels struct {
+	Features []string `json:"features"`
+	Defects  []string `json:"defects"`
+}
+
+// Flow is the body of GET /api/flow (Amendment G): the issues of ROOT_GROUP opened and closed per
+// week, features and defects (bugs and incidents), the last complete weeks (Current) against the
+// usual flow (Baseline: the median week before).
+type Flow struct {
+	Range    DoraRange   `json:"range"` // the first day of the oldest week, the last of the newest
+	Labels   FlowLabels  `json:"labels"`
+	Weeks    []FlowWeek  `json:"weeks"` // oldest first, Baseline's then Current's
+	Current  FlowWindow  `json:"current"`
+	Baseline FlowWindow  `json:"baseline"`
+	Features FlowFigures `json:"features"`
+	Defects  FlowFigures `json:"defects"`
+	Teams    []FlowTeam  `json:"teams"`
+}

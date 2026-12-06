@@ -198,6 +198,20 @@ const (
   }
 }`
 
+	// flowIssuesQuery reads the issues of one flow filter (Amendment G.3), a
+	// label ($labelName, issue types ISSUE and INCIDENT) or the type INCIDENT,
+	// created ($createdAfter) or closed ($closedAfter) since a time; each
+	// request sets exactly one of the two dates.
+	flowIssuesQuery = `query($fullPath: ID!, $after: String, $labelName: [String], $types: [IssueType!], $createdAfter: Time, $closedAfter: Time) {
+  group(fullPath: $fullPath) {
+    issues(first: 100, after: $after, includeSubgroups: true, labelName: $labelName, types: $types,
+           createdAfter: $createdAfter, closedAfter: $closedAfter) {
+      nodes { id reference(full: true) createdAt closedAt }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+
 	reportSelection = `report(fullPath: $fullPath) {
       burnupTimeSeries { date scopeCount scopeWeight completedCount completedWeight }
       stats {
@@ -284,6 +298,13 @@ type incidentsGroup struct {
 	Issues struct {
 		Nodes    []Incident `json:"nodes"`
 		PageInfo pageInfo   `json:"pageInfo"`
+	} `json:"issues"`
+}
+
+type flowIssuesGroup struct {
+	Issues struct {
+		Nodes    []FlowIssue `json:"nodes"`
+		PageInfo pageInfo    `json:"pageInfo"`
 	} `json:"issues"`
 }
 
@@ -394,6 +415,44 @@ func (c *HTTPClient) Incidents(ctx context.Context, groupFullPath string, since 
 				vars[k] = v
 			}
 			g, err := queryGroup[incidentsGroup](ctx, c, incidentsQuery, vars)
+			if err != nil {
+				return nil, err
+			}
+			if g == nil {
+				return out, nil
+			}
+			for _, n := range g.Issues.Nodes {
+				if !seen[n.ID] {
+					seen[n.ID] = true
+					out = append(out, n)
+				}
+			}
+			if after = g.Issues.PageInfo.next(); after == nil {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// FlowIssues — see Client. The passes run one after the other: created since,
+// then closed since; on a merge the first copy of an issue is kept.
+func (c *HTTPClient) FlowIssues(ctx context.Context, groupFullPath string, filter FlowFilter, since time.Time) ([]FlowIssue, error) {
+	sinceText := since.UTC().Format(time.RFC3339)
+	selection := map[string]any{"labelName": []string{filter.Label}, "types": []string{"ISSUE", "INCIDENT"}}
+	if filter.Incidents {
+		selection = map[string]any{"types": []string{"INCIDENT"}}
+	}
+	out := []FlowIssue{}
+	seen := map[string]bool{}
+	for _, date := range []string{"createdAfter", "closedAfter"} {
+		var after *string
+		for {
+			vars := map[string]any{"fullPath": groupFullPath, "after": after, date: sinceText}
+			for k, v := range selection {
+				vars[k] = v
+			}
+			g, err := queryGroup[flowIssuesGroup](ctx, c, flowIssuesQuery, vars)
 			if err != nil {
 				return nil, err
 			}

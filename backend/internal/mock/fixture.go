@@ -147,6 +147,7 @@ func Fixture(today time.Time) *Fake {
 	f.SetIterations(PathGamma, nil)
 	f.SetError("", PathDelta, errors.New(DeltaError))
 	setDoraFixture(f, today)
+	setFlowFixture(f, today)
 	return f
 }
 
@@ -260,6 +261,102 @@ func alphaIncidents(today time.Time) []gitlab.Incident {
 		// Opened before a 6-month range and still open: read by the `state: opened` pass.
 		fixtureIncident(today, PathAlphaSub+"/ledger", 2109, "Month-end ledger totals drift by a few cents", "LOW", -200, 14, -1),
 	}
+}
+
+// The flow fixture (Amendment G): issues of the root's projects, opened and closed per complete
+// week, k weeks before the current one (k = 1 is the last complete week). Over the 4 current weeks
+// against the median of the 12 before: features opened stable (6 → 6), features closed up (4 → 6),
+// defects opened down (5 → 3), defects closed stable (4 → 4).
+var (
+	flowBaseline = []int{4, 5, 3, 4, 6, 4, 2, 4, 5, 4, 3, 4} // k = 16 … 5, median 4
+	flowCounts   = map[string]func(k int) int{
+		"featuresOpened": func(k int) int { return flowWeek(k, []int{6, 5, 7, 6}, func(int) int { return 6 }) },
+		"featuresClosed": func(k int) int { return flowWeek(k, []int{6, 7, 5, 6}, func(b int) int { return b }) },
+		"defectsOpened":  func(k int) int { return flowWeek(k, []int{3, 2, 4, 3}, func(b int) int { return b + 1 }) },
+		"defectsClosed":  func(k int) int { return flowWeek(k, []int{4, 4, 3, 5}, func(b int) int { return b }) },
+	}
+	flowProjects = []string{
+		PathAlpha + "/checkout-api", PathAlphaTeam1 + "/payments", PathAlphaSub + "/ledger", PathBetaX + "/legacy-portal",
+	}
+)
+
+// FlowFixtureWeeks is how many complete weeks back the flow fixture goes (more than the 16 read).
+const FlowFixtureWeeks = 20
+
+// flowWeek is week k's count: current[k-1] in the current weeks, baseline(flowBaseline) before.
+func flowWeek(k int, current []int, baseline func(int) int) int {
+	if k <= len(current) {
+		return current[k-1]
+	}
+	return baseline(flowBaseline[(k-len(current)-1)%len(flowBaseline)])
+}
+
+// setFlowFixture stores the flow issues of FixtureRoot. Opened issues are still open; closed ones
+// were opened long before the weeks read (so only their closing counts). Defects alternate between
+// a type::bug label and the type INCIDENT; one item carries both kinds of label (a defect). The
+// current week has an opened feature (left out: partial week), and one issue closed before the
+// weeks read is never returned.
+func setFlowFixture(f *Fake, today time.Time) {
+	monday := today.AddDate(0, 0, -(int(today.Weekday())+6)%7)
+	items := []FlowItem{}
+	add := func(created time.Time, closed *time.Time, incident bool, labels ...string) {
+		n := len(items) + 1
+		project := flowProjects[n%len(flowProjects)]
+		it := FlowItem{FlowIssue: gitlab.FlowIssue{
+			ID: fmt.Sprintf("gid://gitlab/Issue/%d", 90000+n), Reference: fmt.Sprintf("%s#%d", project, 4000+n),
+			CreatedAt: created.Format(time.RFC3339),
+		}, Labels: labels, Incident: incident}
+		if closed != nil {
+			it.ClosedAt = strp(closed.Format(time.RFC3339))
+		}
+		items = append(items, it)
+	}
+	defect := func(created time.Time, closed *time.Time, i int) {
+		if i%2 == 0 {
+			add(created, closed, false, "type::bug")
+		} else {
+			add(created, closed, true) // an incident, without a label
+		}
+	}
+	at := func(k, i int) time.Time { // the i-th event of week k: weekdays, office hours
+		return monday.AddDate(0, 0, -7*k+i%5).Add(time.Duration(9+i%8) * time.Hour)
+	}
+	old := today.AddDate(0, 0, -7*(FlowFixtureWeeks+10))
+	for k := 1; k <= FlowFixtureWeeks; k++ {
+		for i := 0; i < flowCounts["featuresOpened"](k); i++ {
+			add(at(k, i), nil, false, "type::feature")
+		}
+		for i := 0; i < flowCounts["featuresClosed"](k); i++ {
+			closed := at(k, i)
+			add(old, &closed, false, "type::feature", "frontend")
+		}
+		for i := 0; i < flowCounts["defectsOpened"](k); i++ {
+			defect(at(k, i+2), nil, i)
+		}
+		for i := 0; i < flowCounts["defectsClosed"](k); i++ {
+			closed := at(k, i+1)
+			defect(old, &closed, i)
+		}
+	}
+	// Both kinds of label: a defect (G.1), opened in the last complete week, closed in the current
+	// one (left out: partial week). FlowFixtureCount adds it to defectsOpened's week 1.
+	closed := today.Add(8 * time.Hour)
+	add(at(1, 4), &closed, false, "type::feature", "type::bug")
+	add(today.Add(10*time.Hour), nil, false, "type::feature") // the current week: left out
+	gone := old.AddDate(0, 0, 7)
+	add(old, &gone, false, "type::bug") // closed before the weeks read: never returned
+	f.SetFlowIssues(FixtureRoot, items)
+}
+
+// FlowFixtureCount is the flow fixture's count of metric ("featuresOpened", "featuresClosed",
+// "defectsOpened", "defectsClosed") in complete week k (1 = the last one), the item with both
+// kinds of label included.
+func FlowFixtureCount(metric string, k int) int {
+	c := flowCounts[metric](k)
+	if metric == "defectsOpened" && k == 1 {
+		c++
+	}
+	return c
 }
 
 // fixtureIncident is an incident created dayOff days from today at hour (UTC), closed after

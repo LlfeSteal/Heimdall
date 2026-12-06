@@ -1579,6 +1579,56 @@ Odin colors a fall green, a rise red.
 `change` and `trend` (the direction of the value) are null without both full windows or a current value. Each
 counted team gets the same three figures over its own days.
 
+## Amendment G — Flow of features and defects (decided 2026-11-28)
+
+Read by Odin's Overview ("Performance" group), not by Heimdall's UI. It answers one question for a manager:
+do more or fewer features and defects come in and go out than usual?
+
+### G.1 Classification
+
+An issue of the root group and its subgroups is a **feature** when it carries one of `FLOW_FEATURE_LABELS`
+(default `type::feature`), a **defect** (bugs and incidents together) when it carries one of `FLOW_DEFECT_LABELS`
+(default `type::bug`, `type::incident`) **or is of the GitLab type `INCIDENT`**. An issue that is both is a
+**defect**. An issue that is neither is not counted. Labels are compared as GitLab's `labelName` filter does.
+
+### G.2 Weeks and windows
+
+The **16 complete ISO weeks** (Monday → Sunday, UTC) before the current one, which holds today and is left out.
+An issue is **opened** in the week of its `createdAt` and **closed** in the week of its `closedAt`; it counts in
+each week that holds one of them (opened and closed the same week: both). As Amendment F.2–F.3, for each of the
+four figures (features opened, features closed, defects opened, defects closed):
+
+- **current** = the **mean** of the last **4** weeks, **baseline** = the **median** of the **12** weeks before them;
+- `change = (current − baseline) / baseline × 100` (percent), `trend` `stable` within ±2 % (both ends
+  included), otherwise `up` or `down`; **without history** (a baseline of 0) `change` is 0 and `trend` `stable`.
+
+Every week exists (an empty one counts 0), so the four figures always have both windows.
+
+### G.3 GitLab read
+
+One read of the **root group** (`includeSubgroups: true`) per configured label (issue types `ISSUE` and
+`INCIDENT`) and one for the type `INCIDENT`, each in two passes, `createdAfter` and `closedAfter` the first
+Monday read, all pages, merged by issue id. The reads run concurrently (at most 8); any failure fails the flow.
+The classified issues are cached as one answer per root and first Monday (§14.1); `refresh=1` reads the issues
+again, never the group list.
+
+### G.4 Route
+
+- `GET /api/flow[?refresh=1]` → `{ range: { start, end }, labels: { features, defects },
+  weeks: [{ start, end, features: Count, defects: Count }], current: Window, baseline: Window,
+  features: Figures, defects: Figures, teams: [{ fullPath, name, features: Figures, defects: Figures }] }`,
+  `Count = { opened, closed }`, `Window = { start, end, weeks }`, `Figures = { opened: Metric, closed: Metric }`,
+  `Metric = { current, baseline, change, trend }` (issues per week; `change` in percent).
+- `teams` are the offered groups (Amendment C order: each card then its tiles). Each gets the issues of the
+  projects under it and under no deeper offered group, so no issue counts twice; an issue under no offered group
+  counts in the totals only. The figures are the root's totals, not a mean per team.
+- Lists are `[]`, never null. A group-list or issue-read error → 502 `{ error }` verbatim.
+
+### G.5 Odin
+
+Odin shows the current figures in four tiles with their trend: features in / out, defects in / out. Higher is
+better for the features closed, lower for the defects opened; the other two have no better direction.
+
 ## Implementation notes (orchestrator decisions, not product behaviour)
 
 - Backend: Go 1.22 + Gin in `backend/` (module `heimdall`). Holds `GITLAB_URL` / `GITLAB_TOKEN`; the browser

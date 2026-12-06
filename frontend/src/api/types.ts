@@ -313,3 +313,56 @@ export interface DoraPace {
   teamsTotal: number
   teams: DoraPaceTeam[]
 }
+
+/** A week's issues of one kind (Amendment G): opened (created) and closed in it. */
+export interface FlowCount {
+  opened: number
+  closed: number
+}
+
+export interface FlowWeek {
+  start: string
+  end: string
+  features: FlowCount
+  defects: FlowCount
+}
+
+export interface FlowWindow {
+  start: string
+  end: string
+  weeks: number
+}
+
+/** Issues per week: current (mean of its weeks) against baseline (median of its weeks). */
+export interface FlowMetric {
+  current: number
+  baseline: number
+  /** PERCENT */
+  change: number
+  trend: DoraPaceTrend
+}
+
+export interface FlowFigures {
+  opened: FlowMetric
+  closed: FlowMetric
+}
+
+/** One offered group's share: the issues of the projects under it and under no deeper group. */
+export interface FlowTeam {
+  fullPath: string
+  name: string
+  features: FlowFigures
+  defects: FlowFigures
+}
+
+/** GET /api/flow (Amendment G, read by Odin) — never read by the UI. */
+export interface Flow {
+  range: DoraRange
+  labels: { features: string[]; defects: string[] }
+  weeks: FlowWeek[]
+  current: FlowWindow
+  baseline: FlowWindow
+  features: FlowFigures
+  defects: FlowFigures
+  teams: FlowTeam[]
+}
